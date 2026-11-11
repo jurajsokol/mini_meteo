@@ -1,62 +1,67 @@
-# Mini Meteo firmware
+# Mini Meteo
 
-Indoor weather dashboard for the LaskaKit microESPink v1.2 (ESP32-S3), the
-GDEM0154F51H 200 × 200 four-colour e-paper panel, and a BME280 sensor.
+Mini Meteo is a battery-powered indoor weather station with a 200 × 200 e-paper
+dashboard. It takes a reading on startup and about every 15 minutes. The last
+reading stays visible while the ESP32 sleeps.
 
-## Operation
+![Mini Meteo e-paper dashboard with the battery percentage to the left of its icon](docs/dashboard-preview.png)
 
-The device samples the sensors and fully refreshes the display at startup and
-about every 15 minutes. Between updates it switches off the peripheral rail
-and enters timer-driven deep sleep. The last image stays visible. The
-dashboard shows temperature, relative humidity, pressure,
-estimated dew point, pressure change since the previous reading, and battery
-percentage. Temperature, humidity, pressure, and battery voltage are written
-to USB serial at 115200 baud while the board is awake. The USB serial port
-disconnects during deep sleep. Press **RESET** to take a fresh reading and
-redraw the display.
+*Dashboard preview with sample readings.*
 
-The update interval is set by `UPDATE_INTERVAL_MINUTES` in
-[src/main.cpp](src/main.cpp). The firmware probes the BME280 at I²C addresses
-`0x76` and `0x77` and retries initialization at the next update after a
-failure. The previous pressure reading is retained across timer wakeups. The
-pressure trend appears once two consecutive valid readings are available.
+## Hardware
 
-The firmware samples the battery divider on GPIO9 before refreshing the
-display. The `~` next to the percentage marks an estimate based on the
-[DS2786 reference curve](https://www.analog.com/media/en/technical-documentation/data-sheets/ds2786.pdf)
-for a single lithium-ion cell. The estimate varies with the battery, load,
-temperature, and USB charging. The display shows `--` if the measured voltage
-is outside the supported range.
+- **Board** — LaskaKit microESPink v1.2 (ESP32-S3).
+- **Display** — GDEM0154F51H, 200 × 200, four-colour e-paper.
+- **Sensor** — BME280 over I²C (SDA GPIO42, SCL GPIO2). The firmware tries both
+  `0x76` and `0x77`.
+- **Battery** — single-cell LiPo. The board measures its voltage through the
+  built-in divider on GPIO9.
 
-## E-paper driver
+## Build and upload
 
-The firmware builds against a local copy of the LaskaKit e-paper library in
-`lib/laskakit_epaper/`. The library credits Patrik Novak as its author. The local
-changes add timeouts to the GDEM0154F51H driver's BUSY waits, return refresh
-success or failure from `fullUpdate()`, and remove the unused QRCode helper
-and dependency. The firmware logs a timeout to USB serial and keeps the USB
-connection active during refreshes by polling BUSY without light sleep.
-[LaskaKit upstream source](https://github.com/LaskaKit/laskakit_epaper/tree/develop/src)
-
-Keep the modified driver in a private development checkout until its
-redistribution terms are confirmed with LaskaKit. A public source snapshot
-that omits the driver requires a compatible local driver at
-`lib/laskakit_epaper/` before it can build. The firmware expects
-`GDEM0154F51H::fullUpdate()` to return a boolean result.
-
-## Build
+Build and upload with PlatformIO from the repository root.
 
 ```sh
 pio run -e microespink
 pio run -e microespink -t upload
-pio device monitor -b 115200
 ```
 
-The upload and monitor ports in `platformio.ini` are set to
-`/dev/ttyACM0`. Adjust them if your board appears on a different serial port.
+The default port is `/dev/ttyACM0`. Set `upload_port` and `monitor_port` in
+[`platformio.ini`](platformio.ini) if the board appears on a different port.
+If the port disappears during sleep, connect USB, hold **FLASH**, press and
+release **RESET**, then release **FLASH** and retry the upload.
+[LaskaKit board documentation](https://github.com/LaskaKit/microESPink)
+
+## Operation
+
+- The dashboard shows temperature, relative humidity, pressure, estimated dew
+  point, and the pressure change since the previous reading. The firmware
+  retains the previous pressure reading across timer wakeups. The trend
+  appears after two consecutive valid readings.
+- The battery label uses `~` for an estimate, such as `~59%`. The estimate
+  varies with the cell, load, temperature, and USB charging. A reading outside
+  the supported voltage range displays `--`.
+  [DS2786 reference curve](https://www.analog.com/media/en/technical-documentation/data-sheets/ds2786.pdf)
+- After each refresh, the ESP32 switches off the peripheral rail and enters
+  timer-driven deep sleep. Press **RESET** to take a fresh reading immediately.
+  Change `UPDATE_INTERVAL_MINUTES` in [`src/main.cpp`](src/main.cpp) to adjust
+  the refresh interval.
+
+Run `pio device monitor -e microespink` while the board is awake to see sensor
+readings and battery voltage at 115200 baud. USB serial disconnects during
+deep sleep.
+
+## E-paper driver
+
+The firmware uses a local copy of the LaskaKit e-paper library by Patrik Novak
+in `lib/laskakit_epaper/`. The local changes add BUSY timeouts, make
+`GDEM0154F51H::fullUpdate()` report success or failure, and remove the unused
+QRCode helper and dependency. The firmware polls BUSY during refresh so USB
+serial stays connected and can report a timeout.
+[LaskaKit upstream source](https://github.com/LaskaKit/laskakit_epaper/tree/develop/src)
 
 ## License
 
-Mini Meteo's original firmware and documentation are available under the
-[MIT License](LICENSE). The LaskaKit e-paper driver is third-party code.
-See the [driver notes](#e-paper-driver) for attribution and redistribution details.
+The [MIT License](LICENSE) covers Mini Meteo's original firmware and
+documentation. See the [e-paper driver notes](#e-paper-driver) for attribution
+and redistribution details for the bundled LaskaKit library.
