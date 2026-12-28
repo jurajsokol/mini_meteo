@@ -1,16 +1,3 @@
 {
-	"folders": [
-		{
-			"path": "../../../../../source/esp32 laskakit"
-		},
-		{
-			"name": "mini home meteo",
-			"path": "../../../../../source/esp32 laskakit/mini home meteo"
-		},
-		{
-			"name": "mini home meteo",
-			"path": ".."
-		}
-	],
-	"settings": {}
+  "folders": [{"path": ".."}]
 }

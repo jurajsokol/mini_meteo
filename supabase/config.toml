@@ -1,0 +1,5 @@
+project_id = "mini-meteo"
+
+[functions.upload-measurements]
+# The station uses an opaque bearer token, verified inside the handler.
+verify_jwt = false

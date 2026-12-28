@@ -8,6 +8,12 @@
 #include "epdbus.hpp"
 #include "gfx.hpp"
 #include "laskakit_GDEM0154F51H.hpp"
+#include "outdoor_weather.h"
+#include "weather_icons.h"
+#include "cloud.h"
+
+// HTTPS handshakes run on the Arduino loop task alongside the forecast buffers.
+SET_LOOP_TASK_STACK_SIZE(20 * 1024);
 
 using namespace LaskaKit::Epaper;
 
@@ -15,22 +21,14 @@ constexpr gpio_num_t PIN_PERIPHERAL_POWER = GPIO_NUM_47;
 constexpr uint8_t PIN_I2C_SDA = 42;
 constexpr uint8_t PIN_I2C_SCL = 2;
 constexpr uint8_t PIN_BATTERY_ADC = 9;
+constexpr uint8_t PIN_FLASH_BUTTON = 0;
 constexpr float BATTERY_DIVIDER_RATIO = (1.0F + 1.3F) / 1.3F;
 constexpr EPDBusSettings DISPLAY_PINS = {12, 11, 10, 48, 38, 45}; // SCK, MOSI, CS, DC, BUSY, RST
 constexpr uint32_t UPDATE_INTERVAL_MINUTES = 15;
 constexpr uint32_t UPDATE_INTERVAL_MS = UPDATE_INTERVAL_MINUTES * 60 * 1000;
-constexpr uint8_t BLACK = 0, WHITE = 1, RED = 2;
-constexpr int16_t LEFT = 12, RIGHT = 188, CHAR_WIDTH = 6;
-constexpr char DEGREE = static_cast<char>(0xF8); // CP437
-
-struct Reading {
-    float temperature = NAN;
-    float humidity = NAN;
-    float pressure = NAN;
-    float dewPoint = NAN;
-    float pressureChange = NAN;
-    float battery = NAN;
-};
+constexpr uint8_t BLACK = 0, WHITE = 1, RED = 2, YELLOW = 3;
+constexpr int16_t LEFT = 8, RIGHT = 192, READINGS_X = 114, CHAR_WIDTH = 6;
+constexpr char CELSIUS[] = "\xF8" "C"; // CP437
 
 Adafruit_BME280 bme;
 GDEM0154F51H display(DISPLAY_PINS);
@@ -67,54 +65,30 @@ float estimateDewPoint(float temperature, float humidity)
 
 float readBatteryVoltage()
 {
-    constexpr unsigned sampleCount = 8;
+    // Prime the ADC, then discard the two extremes before averaging.
+    analogReadMilliVolts(PIN_BATTERY_ADC);
+    constexpr unsigned sampleCount = 18;
+    uint32_t lowest = UINT32_MAX, highest = 0;
     uint32_t sumMilliVolts = 0;
     for (unsigned i = 0; i < sampleCount; ++i) {
-        sumMilliVolts += analogReadMilliVolts(PIN_BATTERY_ADC);
+        delay(1);
+        const uint32_t mv = analogReadMilliVolts(PIN_BATTERY_ADC);
+        if (mv < lowest) lowest = mv;
+        if (mv > highest) highest = mv;
+        sumMilliVolts += mv;
     }
-    return sumMilliVolts * BATTERY_DIVIDER_RATIO / (1000.0F * sampleCount);
+    return (sumMilliVolts - lowest - highest) * BATTERY_DIVIDER_RATIO / (1000.0F * (sampleCount - 2));
 }
 
-float estimateBatteryPercent(float voltage)
-{
-    if (!isfinite(voltage) || voltage < 2.5F || voltage > 4.35F) {
-        return NAN;
-    }
+uint8_t ink = BLACK;
+uint8_t paper = WHITE;
 
-    // Analog Devices DS2786 default open-circuit voltage curve, Figure 15.
-    struct Point {
-        float volts;
-        float percent;
-    };
-    constexpr Point curve[] = {
-        {3.186F, 0.0F},  {3.619F, 5.0F},  {3.673F, 10.0F},
-        {3.752F, 25.0F}, {3.831F, 52.5F}, {4.005F, 80.0F},
-        {4.042F, 85.0F}, {4.087F, 90.5F}, {4.171F, 100.0F},
-    };
-    if (voltage <= curve[0].volts) {
-        return curve[0].percent;
-    }
-    for (size_t i = 1; i < sizeof(curve) / sizeof(curve[0]); ++i) {
-        const Point& upper = curve[i];
-        if (voltage <= upper.volts) {
-            const Point& lower = curve[i - 1];
-            const float fraction = (voltage - lower.volts) / (upper.volts - lower.volts);
-            return lower.percent + fraction * (upper.percent - lower.percent);
-        }
-    }
-    return 100.0F;
-}
-
-void printAt(int16_t x, int16_t y, uint8_t size, const String& text)
+void printAt(int16_t x, int16_t y, uint8_t size, const String& text, uint8_t color = ink)
 {
     gfx.setCursor(x, y);
     gfx.setTextSize(size);
+    gfx.setTextColor(color);
     gfx.print(text);
-}
-
-void printRight(int16_t y, uint8_t size, const String& text)
-{
-    printAt(RIGHT - static_cast<int16_t>(text.length()) * CHAR_WIDTH * size, y, size, text);
 }
 
 String valueText(float value, unsigned int decimals = 0)
@@ -122,93 +96,233 @@ String valueText(float value, unsigned int decimals = 0)
     return isfinite(value) ? String(value, decimals) : String("--");
 }
 
-void drawBattery(float battery)
+void drawLabel(int x, int y, const char* label)
 {
-    constexpr int16_t x = RIGHT - 19, y = 10;
-    constexpr int16_t textGap = 4;
-    gfx.drawRect(x, y, 16, 9, BLACK);
-    gfx.drawFastVLine(x + 17, y + 3, 3, BLACK);
-    const bool hasReading = isfinite(battery);
-    if (hasReading) {
-        const int16_t fill = lroundf(battery * 12 / 100);
-        if (fill > 0) {
-            gfx.fillRect(x + 2, y + 2, fill, 5, BLACK);
-        }
+    gfx.fillRect(x, y - 1, 3, 9, YELLOW);
+    printAt(x + 7, y, 1, label);
+}
+
+void drawStatusRow(const Reading& reading, const char* location)
+{
+    gfx.drawFastHLine(10, 7, 4, RED);
+    gfx.fillRect(9, 8, 6, 5, RED);
+    gfx.drawFastHLine(10, 13, 4, RED);
+    gfx.fillRect(11, 14, 2, 2, RED);
+    gfx.fillRect(11, 9, 2, 2, paper);
+    printAt(19, 9, 1, location[0] ? location : "--");
+
+    const float battery = reading.batteryPercent;
+    const bool valid = isfinite(battery);
+    const uint8_t color = valid && battery < 20 ? RED : ink;
+    const String label = valid ? String("~") + valueText(battery) + "%" : String("--");
+    const String volts = isfinite(reading.batteryVoltage) ? valueText(reading.batteryVoltage, 2) + "V"
+                                                        : String("--V");
+    const int percentX = 168 - int(label.length()) * CHAR_WIDTH;
+    const int voltageWidth = int(volts.length()) * CHAR_WIDTH;
+    const String interval = String(UPDATE_INTERVAL_MINUTES) + "m";
+    const int intervalWidth = 13 + int(interval.length()) * CHAR_WIDTH;
+    const int townEnd = 19 + int(location[0] ? strlen(location) : 2) * CHAR_WIDTH;
+    // Keep the entire town name by stacking battery readings when space is tight.
+    const int inlineX = percentX - 5 - voltageWidth;
+    const bool stack = inlineX - townEnd < intervalWidth + 8;
+    const int voltsX = stack ? 168 - voltageWidth : inlineX;
+    const int refreshX = (townEnd + voltsX - intervalWidth) / 2;
+    gfx.drawCircle(refreshX + 4, 12, 4, ink);
+    gfx.fillRect(refreshX + 6, 9, 4, 4, paper);
+    gfx.drawFastHLine(refreshX + 5, 10, 4, ink);
+    gfx.drawFastVLine(refreshX + 8, 7, 4, ink);
+    printAt(refreshX + 13, 9, 1, interval);
+    printAt(voltsX, stack ? 3 : 9, 1, volts);
+    printAt(percentX, stack ? 14 : 9, 1, label, color);
+    gfx.drawRect(172, 8, 17, 9, color);
+    gfx.fillRect(190, 11, 2, 3, color);
+    if (valid && battery > 0) {
+        const int width = lroundf(battery * 13 / 100);
+        gfx.fillRect(174, 10, width ? width : 1, 5, battery < 20 ? RED : YELLOW);
     }
-    const String label = hasReading ? String("~") + valueText(battery) + "%" : String("--");
-    const int16_t labelX = x - textGap - static_cast<int16_t>(label.length()) * CHAR_WIDTH;
-    printAt(labelX, y + 1, 1, label);
+    gfx.drawFastHLine(LEFT, 23, RIGHT - LEFT, ink);
+}
+
+// Draw the accent separately because the classic GFX font lacks Slovak capitals.
+void acute(int x, int y, uint8_t color)
+{
+    gfx.drawLine(x + 2, y - 2, x + 3, y - 3, color);
+}
+
+void drawTemperature(int y, bool indoor, float temperature)
+{
+    gfx.fillRoundRect(LEFT, y, indoor ? 44 : 38, 14, 2, YELLOW);
+    printAt(LEFT + 4, y + 4, 1, indoor ? "VNUTRI" : "VONKU", BLACK);
+    if (indoor) acute(LEFT + 16, y + 4, BLACK);
+    printAt(87, y + 4, 1, CELSIUS);
+    if (!isfinite(temperature) || fabsf(temperature) > 99.9f) {
+        printAt(36, y + 20, 3, "--");
+        if (indoor) printAt(14, y + 42, 1, "CHYBA SNIMACA", RED);
+        return;
+    }
+    // Compact punctuation keeps even -18.5 at the same scale as 5.2.
+    const String value = valueText(fabsf(temperature), 1);
+    const int whole = value.indexOf('.');
+    const int signWidth = temperature <= -0.05f ? 16 : 0;
+    const int width = signWidth + whole * 24 + 28;
+    const int x = 54 - width / 2;
+    const int top = y + 19;
+    if (signWidth) gfx.fillRect(x, top + 12, 12, 4, ink);
+    const int dot = x + signWidth + whole * 24;
+    printAt(x + signWidth, top, 4, value.substring(0, whole));
+    gfx.fillRect(dot, top + 24, 4, 4, ink);
+    printAt(dot + 8, top, 4, value.substring(whole + 1));
+}
+
+void drawCondition(int code, int day, bool dark)
+{
+    using WeatherIcons::Icon;
+    Icon icon;
+    switch (code) {
+        case 0: case 1: icon = day == 0 ? Icon::ClearNight : Icon::Sunny; break;
+        case 2: icon = day == 0 ? Icon::CloudyNight : Icon::PartlyCloudy; break;
+        case 3: icon = Icon::Overcast; break;
+        case 45: case 48: icon = Icon::Fog; break;
+        case 51: case 53: case 55: icon = Icon::Drizzle; break;
+        case 56: case 57: case 66: case 67: icon = Icon::FreezingRain; break;
+        case 61: case 63: icon = Icon::Rain; break;
+        case 65: case 82: icon = Icon::HeavyRain; break;
+        case 68: case 69: case 83: case 84: icon = Icon::Sleet; break;
+        case 71: case 73: case 75: case 77: case 85: case 86: icon = Icon::Snow; break;
+        case 80: case 81: icon = day == 1 ? Icon::Showers : Icon::Rain; break;
+        case 95: case 97: icon = Icon::Thunderstorm; break;
+        case 96: case 99: icon = Icon::Hail; break;
+        default: printAt(17, 147, 2, "?"); return;
+    }
+    WeatherIcons::draw(gfx, LEFT, 140, icon, dark);
+}
+
+void drawExtreme(int x, float value, bool high)
+{
+    const uint8_t color = high ? RED : ink;
+    const int tip = high ? 171 : 178;
+    gfx.drawFastVLine(x + 3, 171, 8, color);
+    gfx.drawLine(x, tip + (high ? 3 : -3), x + 3, tip, color);
+    gfx.drawLine(x + 6, tip + (high ? 3 : -3), x + 3, tip, color);
+    printAt(x + 9, 171, 1, valueText(value, 1) + "\xF8", color);
+}
+
+void drawOutdoorWeather(const OutdoorWeather& weather)
+{
+    const Forecast& f = weather.forecast;
+    drawTemperature(85, false, f.temperature);
+    if (!isfinite(f.temperature)) {
+        printAt(LEFT, 150, 1, weather.location[0] ? "BEZ DAT" : "NASTAV WI-FI");
+        return;
+    }
+    drawCondition(f.weatherCode, f.isDay, weather.dark);
+    printAt(40, 144, 1, "ZRAZKY");
+    const String probability = valueText(f.precipitationProbability) + "%";
+    printAt(102 - int(probability.length()) * CHAR_WIDTH, 144, 1, probability);
+    acute(52, 144, ink);
+    printAt(40, 156, 1, valueText(f.precipitationMm, 1) + " mm");
+    drawExtreme(LEFT, f.minimum, false);
+    drawExtreme(56, f.maximum, true);
+    const uint32_t age = weather.ageMinutes;
+    const String ageText = age < 60 ? String(age) + " min" :
+                           age >= 5940 ? String("99h+") : String(age / 60) + "h " + String(age % 60) + "m";
+    printAt(LEFT, 187, 1, "pred " + ageText, age >= 60 ? RED : ink);
+    printAt(READINGS_X, 187, 1, "Open-Meteo");
+}
+
+void drawReadingValue(int x, int y, const String& value, const String& unit)
+{
+    const int width = value.length() * CHAR_WIDTH;
+    const int size = x + width * 2 + 2 + int(unit.length()) * CHAR_WIDTH <= RIGHT ? 2 : 1;
+    printAt(x, y, size, value);
+    if (value != "--") printAt(x + width * size + 2, y + (size == 2 ? 6 : 0), 1, unit);
 }
 
 void drawPressureTrend(float change)
 {
-    printRight(142, 1, "TREND TLAKU");
-    if (!isfinite(change)) {
-        printRight(156, 2, "--");
-        return;
+    drawLabel(READINGS_X, 151, "TREND");
+    int x = READINGS_X;
+    if (isfinite(change) && change != 0) {
+        const int tip = change > 0 ? 167 : 174;
+        gfx.drawLine(x, change > 0 ? 174 : 167, x + 7, tip, RED);
+        gfx.drawLine(x, change > 0 ? 173 : 168, x + 7, tip + (change > 0 ? -1 : 1), RED);
+        gfx.drawFastHLine(x + 3, tip, 5, RED);
+        gfx.drawFastVLine(x + 7, change > 0 ? tip : tip - 4, 5, RED);
+        x += 12;
     }
-
-    String value = valueText(change, 1);
-    if (change > 0) {
-        value = String("+") + value;
-    }
-    constexpr int16_t unitX = RIGHT - 3 * CHAR_WIDTH;
-    printAt(unitX - 3 - static_cast<int16_t>(value.length()) * CHAR_WIDTH * 2, 156, 2, value);
-    printAt(unitX, 162, 1, "hPa");
-
-    if (change != 0) {
-        constexpr int16_t x = RIGHT - 11 * CHAR_WIDTH - 15, y = 146;
-        const int16_t direction = change > 0 ? -1 : 1;
-        const int16_t tipY = y + 3 * direction;
-        gfx.drawLine(x, y - 3 * direction, x + 8, tipY, RED);
-        gfx.drawLine(x + 5, tipY, x + 8, tipY, RED);
-        gfx.drawLine(x + 8, tipY, x + 8, tipY - 3 * direction, RED);
-    }
+    drawReadingValue(x, 164, valueText(fabsf(change), 1), "hPa");
 }
 
-bool refreshDashboard(const Reading& reading)
+bool refreshDashboard(const Reading& reading, const OutdoorWeather& outdoor)
+{
+    ink = outdoor.dark ? WHITE : BLACK;
+    paper = outdoor.dark ? BLACK : WHITE;
+    gfx.fillScreen(paper);
+    drawStatusRow(reading, outdoor.location);
+    gfx.drawFastVLine(106, 29, 151, ink);
+    gfx.drawFastHLine(LEFT, 81, 92, ink);
+    drawTemperature(29, true, reading.temperature);
+    drawOutdoorWeather(outdoor);
+
+    drawLabel(READINGS_X, 32, "VLHKOST");
+    const int t = READINGS_X + 7 + 6 * CHAR_WIDTH;
+    gfx.drawLine(t, 29, t + 2, 31, ink);
+    gfx.drawLine(t + 2, 31, t + 4, 29, ink);
+    drawReadingValue(READINGS_X, 45, valueText(reading.humidity), "%");
+    drawLabel(READINGS_X, 72, "ROSNY BOD");
+    acute(READINGS_X + 7 + 4 * CHAR_WIDTH, 72, ink);
+    drawReadingValue(READINGS_X, 85, valueText(reading.dewPoint, 1), CELSIUS);
+    drawLabel(READINGS_X, 112, "TLAK");
+    drawReadingValue(READINGS_X, 125, valueText(reading.pressure), "hPa");
+    drawPressureTrend(reading.pressureChange);
+    return display.fullUpdate();
+}
+
+bool showPhoneSetup(const char* network, const char* password, const char* address)
 {
     gfx.fillScreen(WHITE);
-    gfx.setTextColor(BLACK);
-    printAt(LEFT, 12, 1, "TEPLOTA");
-    drawBattery(reading.battery);
-
-    const String temperature = valueText(reading.temperature, 1);
-    const uint8_t temperatureSize = temperature.length() <= 4 ? 6 : 5;
-    printAt(LEFT, 35, temperatureSize, temperature);
-    if (isfinite(reading.temperature)) {
-        gfx.setCursor(gfx.getCursorX() + 2, 35);
-        gfx.setTextSize(3);
-        gfx.print(DEGREE);
-    }
-
-    printAt(LEFT, 83, 1, "VLHKOST");
-    printRight(83, 1, "TLAK");
-    const String humidity = valueText(reading.humidity);
-    printAt(LEFT, 97, humidity.length() <= 2 ? 4 : 3, humidity);
-    if (isfinite(reading.humidity)) {
-        printAt(gfx.getCursorX() + 3, 105, 2, "%");
-    }
-    printRight(97, 4, valueText(reading.pressure));
-    printRight(127, 1, "hPa");
-
-    printAt(LEFT, 142, 1, "ROSNY BOD");
-    const String dewPoint = valueText(reading.dewPoint, 1);
-    printAt(LEFT, 156, 2, dewPoint);
-    if (isfinite(reading.dewPoint)) {
-        const bool compactUnit = dewPoint.length() > 4;
-        gfx.setCursor(gfx.getCursorX() + 2, compactUnit ? 162 : 156);
-        gfx.setTextSize(compactUnit ? 1 : 2);
-        gfx.print(DEGREE);
-        gfx.print('C');
-    }
-    drawPressureTrend(reading.pressureChange);
-
-    gfx.setTextColor(RED);
-    printAt(LEFT, 182, 1, isfinite(reading.temperature) ? "BME280" : "CHYBA SNIMACA");
-    gfx.setTextColor(BLACK);
-    printRight(182, 1, String(UPDATE_INTERVAL_MINUTES) + " min");
+    printAt(LEFT, 9, 2, "Mini Meteo");
+    gfx.drawFastHLine(LEFT, 32, RIGHT - LEFT, BLACK);
+    drawLabel(LEFT, 46, "1. Join this Wi-Fi");
+    printAt(LEFT, 60, 2, network);
+    printAt(LEFT, 86, 1, "Wi-Fi password");
+    printAt(LEFT, 98, 2, password);
+    drawLabel(LEFT, 129, "2. Open in your browser");
+    printAt(LEFT, 143, 1, String("http://") + address);
+    printAt(LEFT, 173, 1, "Stay connected if your phone");
+    printAt(LEFT, 185, 1, "says there is no internet.");
     return display.fullUpdate();
+}
+
+void showPairing(const char* code, const char* message)
+{
+    gfx.fillScreen(WHITE);
+    printAt(LEFT, 12, 2, "Mini Meteo", BLACK);
+    gfx.drawFastHLine(LEFT, 36, RIGHT - LEFT, BLACK);
+    printAt(LEFT, 56, 1, message, BLACK);
+    if (code) {
+        printAt(LEFT, 88, 3, code, BLACK);
+        printAt(LEFT, 140, 1, "Enter in the Mini Meteo app", BLACK);
+        printAt(LEFT, 160, 1, "Code expires in 5 minutes", BLACK);
+    }
+    display.fullUpdate();
+}
+
+bool flashPressedAfterReset()
+{
+    // GPIO0 selects the bootloader at reset and becomes a normal input afterward.
+    pinMode(PIN_FLASH_BUTTON, INPUT_PULLUP);
+    const uint32_t start = millis();
+    while (millis() - start < 3000) {
+        if (digitalRead(PIN_FLASH_BUTTON) == LOW) {
+            delay(30);
+            if (digitalRead(PIN_FLASH_BUTTON) == LOW) {
+                return true;
+            }
+        }
+        delay(10);
+    }
+    return false;
 }
 
 Reading readWeather()
@@ -263,11 +377,15 @@ void sleepUntilNextUpdate()
 
 void setup()
 {
-    if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER) {
+    const bool timerWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;
+    if (!timerWake) {
         previousPressure = NAN;
     }
     Serial.begin(115200);
-    delay(2000);
+    const bool setupRequested = !timerWake && flashPressedAfterReset();
+    if (timerWake) {
+        delay(2000);
+    }
 
     Serial.println();
     Serial.println("LaskaKit Meteo v1.0");
@@ -278,13 +396,7 @@ void setup()
     gpio_hold_dis(PIN_PERIPHERAL_POWER);
     gpio_deep_sleep_hold_dis();
     delay(500);
-    const float batteryVoltage = readBatteryVoltage();
-    const float batteryPercent = estimateBatteryPercent(batteryVoltage);
-    if (isfinite(batteryPercent)) {
-        Serial.printf("Battery: %.2f V (~%.0f%%)\n", batteryVoltage, batteryPercent);
-    } else {
-        Serial.printf("Battery: %.2f V (outside the single-cell range)\n", batteryVoltage);
-    }
+    BatterySample battery{readBatteryVoltage()}; // Sample before Wi-Fi and display activity.
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
     EPDBus::Begin(DISPLAY_PINS);
@@ -296,9 +408,15 @@ void setup()
     gfx.setTextWrap(false);
     gfx.cp437(true);
 
+    const OutdoorWeather outdoor = updateOutdoorWeather(
+        timerWake, UPDATE_INTERVAL_MINUTES, setupRequested, displayReady ? showPhoneSetup : nullptr, battery);
     Reading reading = readWeather();
-    reading.battery = batteryPercent;
-    if (displayReady && !refreshDashboard(reading)) {
+    reading.batteryVoltage = battery.voltage;
+    reading.batteryPercent = roundf(estimateBatteryPercent(battery.voltage, battery.fullVoltage));
+    Serial.printf("Battery: %.3f V, full reference %.3f V, estimate %.0f%%\n",
+                  battery.voltage, battery.fullVoltage, reading.batteryPercent);
+    syncCloud(reading, outdoor, UPDATE_INTERVAL_MINUTES);
+    if (displayReady && !refreshDashboard(reading, outdoor)) {
         Serial.println(F("Display refresh timed out waiting for BUSY"));
     }
     sleepUntilNextUpdate();

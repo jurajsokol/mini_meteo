@@ -3,3 +3,28 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Local settings, credentials and build artifacts
+local/
+*.local.json
+*.local.ini
+.env
+.env.*
+!.env.example
+.vscode/
+*.code-workspace
+supabase/.temp/
+supabase/.branches/
+*.pem
+*.key
+*.apk
+*.aab
+__pycache__/
+
+# Share only the portable Flutter launch profiles. Ignore local editor settings.
+!/app/.vscode/
+/app/.vscode/*
+!/app/.vscode/launch.json
+
+# Local export of the weather icons
+/docs/weather-icons.zip

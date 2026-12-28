@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Mini Meteo · Linux",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "flutterMode": "debug",
+      "deviceId": "linux",
+      "env": {
+        "PKG_CONFIG_PATH": "${workspaceFolder}/../local/linux/pkgconfig:${env:PKG_CONFIG_PATH}"
+      },
+      "toolArgs": ["--dart-define-from-file=../local/cloud.json"]
+    },
+    {
+      "name": "Mini Meteo · Selected device",
+      "type": "dart",
+      "request": "launch",
+      "program": "lib/main.dart",
+      "flutterMode": "debug",
+      "toolArgs": ["--dart-define-from-file=../local/cloud.json"]
+    }
+  ]
+}
