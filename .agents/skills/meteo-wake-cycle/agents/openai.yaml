@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mini Meteo Wake Cycle"
+  short_description: "Preserve sleep, settings and offline uploads"
+  default_prompt: "Use $meteo-wake-cycle to review what happens when Wi-Fi fails during a wake cycle."

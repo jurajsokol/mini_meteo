@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rust Verification"
+  short_description: "Check Rust changes with tests, Clippy and Cargo"
+  default_prompt: "Use $rust-quality to verify a Rust change across host tests and the device build."

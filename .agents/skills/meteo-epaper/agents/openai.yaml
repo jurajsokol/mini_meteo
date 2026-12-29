@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mini Meteo E-Paper"
+  short_description: "Port and test the four-colour display driver"
+  default_prompt: "Use $meteo-epaper to check the Rust framebuffer against the original display driver."

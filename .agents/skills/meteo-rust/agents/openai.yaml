@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mini Meteo Rust"
+  short_description: "Write and review idiomatic ESP32-S3 firmware"
+  default_prompt: "Use $meteo-rust to review the battery module for idiomatic Rust and host test coverage."

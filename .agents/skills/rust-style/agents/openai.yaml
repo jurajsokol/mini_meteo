@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rust Style and Idioms"
+  short_description: "Apply Rust naming, formatting and ownership idioms"
+  default_prompt: "Use $rust-style to review this module for unnecessary allocations and unclear names."

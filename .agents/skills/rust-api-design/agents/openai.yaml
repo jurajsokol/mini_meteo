@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rust API Design"
+  short_description: "Model Rust types, state transitions and failures"
+  default_prompt: "Use $rust-api-design to design a typed configuration API that rejects invalid readings."
