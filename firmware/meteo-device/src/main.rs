@@ -1,5 +1,5 @@
-#[cfg(feature = "network-probe")]
 mod network;
+mod portal;
 mod preferences;
 mod sensors;
 
@@ -55,17 +55,35 @@ fn main() {
     let timer = matches!(wake, WakeupReason::Timer);
     let interval = period(timer);
     let previous = station::previous_pressure(timer, PRESSURE.swap(0, Relaxed));
-    sleep(Duration::from_secs(2)); // USB Serial/JTAG enumeration
-    println!("stage4 wake={wake:?} previous_hpa={previous:?}");
-    if let Err(e) = cycle(previous) {
-        println!("stage4 cycle error {e}");
+    if timer {
+        sleep(Duration::from_secs(2));
+    } // USB Serial/JTAG enumeration
+    println!("stage5 wake={wake:?}");
+    if let Err(e) = cycle(previous, timer) {
+        println!("stage5 cycle error {e}");
     }
     sleep(Duration::from_millis(100)); // Drain USB logs before the final timing check.
     enter_sleep(interval);
 }
 
-fn cycle(previous: Option<f32>) -> Result<()> {
+fn cycle(previous: Option<f32>, timer: bool) -> Result<()> {
     let p = Peripherals::take()?;
+    let mut requested = false;
+    if !timer {
+        if let Ok(button) = PinDriver::input(p.pins.gpio0, Pull::Up) {
+            let start = std::time::Instant::now();
+            while start.elapsed() < Duration::from_secs(3) {
+                if button.is_low() {
+                    sleep(Duration::from_millis(30));
+                    if button.is_low() {
+                        requested = true;
+                        break;
+                    }
+                }
+                sleep(Duration::from_millis(10));
+            }
+        }
+    }
     let mut rail = PinDriver::output(p.pins.gpio47)?;
     let update = (|| -> Result<()> {
         rail.set_high()?;
@@ -75,39 +93,22 @@ fn cycle(previous: Option<f32>) -> Result<()> {
             sys::gpio_deep_sleep_hold_dis();
         }
         sleep(Duration::from_millis(500));
-        let settings = preferences::load().unwrap_or_default();
+        let mut settings = preferences::Preferences::load();
         let voltage = sensors::voltage(p.adc1, p.pins.gpio9)
-            .inspect_err(|e| println!("stage4 battery error {e}"))
+            .inspect_err(|e| println!("stage5 battery error {e}"))
             .ok();
-        let percent = voltage
-            .and_then(|v| estimate_battery_percent(v, settings.full_volts))
-            .map(f32::round);
-        println!("stage4 battery_v={voltage:.3?} percent={percent:?}");
-
         let indoor = (|| {
             let bus = I2cDriver::new(p.i2c0, p.pins.gpio42, p.pins.gpio2, &Default::default())?;
             sensors::indoor(bus)
         })()
-        .inspect_err(|e| println!("stage4 sensor error {e}"))
+        .inspect_err(|e| println!("stage5 sensor error {e}"))
         .ok();
         let change_hpa = indoor.and_then(|data| data.pressure_change_hpa(previous));
         if let Some(data) = indoor {
             PRESSURE.store(data.pressure_hpa().to_bits(), Relaxed);
-            println!("stage4 temperature_c={:.2} humidity_pct={:.2} pressure_hpa={:.2} dew_c={:.2?} delta_hpa={change_hpa:.2?}",
-                data.temperature_c(),data.humidity_pct(),data.pressure_hpa(),data.dew_point_c());
+            println!("stage5 indoor sample ready");
         }
-
         let mut frame = Frame::allocate()?;
-        frame.render(&Dashboard {
-            location: &settings.location,
-            dark: settings.dark,
-            voltage,
-            percent,
-            indoor,
-            change_hpa,
-            forecast: None,
-        });
-
         // Match SPI.begin() defaults in the original driver: mode 0, MSB first, 1 MHz.
         let spi = SpiDeviceDriver::new_single(
             p.spi2,
@@ -124,11 +125,37 @@ fn cycle(previous: Option<f32>) -> Result<()> {
             reset: PinDriver::output(p.pins.gpio45)?,
             busy: PinDriver::input(p.pins.gpio38, Pull::Floating)?,
         };
-        println!("stage4 refresh start dark={}", settings.dark);
+        let cache = network::update(
+            p.modem,
+            &mut settings,
+            timer,
+            requested,
+            voltage,
+            |ssid, password, host| {
+                frame.render_setup(ssid, password, host);
+                panel
+                    .refresh(&frame)
+                    .map_err(|e| format!("setup panel {e:?}").into())
+            },
+        );
+        let percent = voltage
+            .and_then(|v| estimate_battery_percent(v, settings.full_volts))
+            .map(f32::round);
+        frame.render(&Dashboard {
+            location: settings.config.as_ref().map_or("", |s| s.location()),
+            dark: settings.dark,
+            voltage,
+            percent,
+            indoor,
+            change_hpa,
+            forecast: cache.forecast(),
+        });
+
+        println!("stage5 refresh start dark={}", settings.dark);
         let start = std::time::Instant::now();
         panel.refresh(&frame).map_err(|e| format!("panel {e:?}"))?;
         println!(
-            "stage4 refresh complete in {} ms",
+            "stage5 refresh complete in {} ms",
             start.elapsed().as_millis()
         );
         Ok(())
@@ -137,14 +164,13 @@ fn cycle(previous: Option<f32>) -> Result<()> {
     // Drop both buses before releasing the signal pins, even after a timeout.
     let shutdown = power_off(&mut rail);
     if let Err(e) = update {
-        println!("stage4 update error {e}");
+        println!("stage5 update error {e}");
     }
     shutdown?;
     // SAFETY: FreeRTOS accepts NULL for the current task. ESP-IDF returns bytes.
     let stack_min = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
-    println!("stage4 rail off, GPIO47 held, min_free_stack_bytes={stack_min}");
-    #[cfg(feature = "network-probe")]
-    network::probe(p.modem)?;
+    println!("stage5 rail off, GPIO47 held, min_free_stack_bytes={stack_min}");
+
     Ok(())
 }
 
@@ -179,7 +205,7 @@ fn enter_sleep(interval: Duration) -> ! {
     let awake = Duration::from_micros(unsafe { sys::esp_timer_get_time() } as u64);
     let delay = station::sleep_time(interval, awake);
     println!(
-        "stage4 awake_ms={} sleep_ms={}",
+        "stage5 awake_ms={} sleep_ms={}",
         awake.as_millis(),
         delay.as_millis()
     );
@@ -188,7 +214,7 @@ fn enter_sleep(interval: Duration) -> ! {
         if sys::esp_sleep_enable_timer_wakeup(delay.as_micros() as u64) == sys::ESP_OK {
             sys::esp_deep_sleep_start();
         }
-        println!("stage4 timer error, restarting in 60s");
+        println!("stage5 timer error, restarting in 60s");
         sleep(Duration::from_secs(60));
         sys::esp_restart();
     }

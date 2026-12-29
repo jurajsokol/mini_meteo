@@ -1,6 +1,6 @@
 # Mini Meteo Rust migration
 
-Stage 4 renders the offline dashboard on the ESP32-S3. PlatformIO remains the reference
+Stage 5 adds phone setup and Open-Meteo forecasts on the ESP32-S3. PlatformIO remains the reference
 build and rollback path. Keep the Flutter and Supabase contracts unchanged.
 See the [firmware guide](../docs/rust-firmware.md) for implementation details.
 
@@ -27,22 +27,59 @@ cargo clippy --locked -p meteo-core --all-targets -- -D warnings
 
 Keep the `xtensa-esp32s3-espidf` target specific to device builds.
 
+## Stage 5 settings and weather
+
+Build the standard 15-minute firmware from the repository root with
+`bash scripts/build-esp32.sh`. Check the device with
+`bash scripts/build-esp32.sh clippy --all-features -- -D warnings`.
+
+On a cold start, press FLASH during the first three seconds after reset
+to enter setup. An unconfigured station enters setup automatically on a
+cold start. Join the one-client WPA2 hotspot and open the address shown on
+the panel. Its password changes each session. The page uses the Arduino
+HTML and API, listens on the hotspot address and closes after five minutes
+of inactivity or 2.5 seconds after save or cancel.
+
+Wi-Fi testing and town search leave the old settings in place until Save.
+Theme and battery calibration take effect independently. Rust uses the
+original `mini-meteo` namespace, 120-byte `config-v1` blob, `dark` byte and
+`full-v` float blob. NVS recovery by erasing the partition is disabled.
+Cloud sync and pairing remain unavailable until Stage 6. The stored cloud
+credential is untouched.
+
+The station samples battery and indoor conditions before starting Wi-Fi.
+A configured station requests one day of weather on cold start and every
+four 15-minute wakes. HTTPS uses a synchronized clock, the ESP-IDF root
+bundle and hostname verification. A failed request retains the previous
+forecast and its age. The dashboard shows **BEZ DAT** without a forecast
+or **NASTAV WI-FI** without a configuration. The RTC record checks a
+version, coordinates, checksum, countdown and weather fields. The optional
+`short-wakes` build advances forecast time by a simulated 15 minutes per
+wake. The optional `network-probe` adds a verified example.com request
+when connected for a forecast.
+
+### Stage 5 checks
+
+The host encoder matched a synthetic Xtensa C++ settings record byte for
+byte. Host tests cover malformed responses, cold boot, damaged RTC data,
+a failed hourly refresh followed by recovery, form parsing and setup
+screen replacement. A loopback check exercised the phone routes with
+simulated Wi-Fi, geocoding and NVS, including a failed save.
+
+### Stage 5 board checks
+
+The partition table, OTA selection and installed Stage 4 image matched the
+previously checked app0 layout. Only the 1,507,408-byte application was
+written at 0x10000. Flash verification passed. The first boot sampled the
+BME280 and used the saved settings to retrieve a new forecast. The radio
+stopped before the panel refresh, which took 22.074 seconds. The GPIO47
+hold succeeded. The firmware reported 34.527 seconds awake and scheduled
+865.472 seconds asleep. After another fresh boot, an automatic timer wake
+restored the forecast at 15 minutes old, took a new indoor sample and
+completed the refresh and rail hold without a network refresh. Phone
+provisioning, an hourly retry and a real outage still need board checks.
+
 ## Stage 4 e-paper dashboard
-
-Use `bash scripts/build-esp32.sh` from the repository root for the standard
-15-minute cycle. The default firmware reads the existing location, theme and
-battery reference from NVS without modifying settings. It samples before
-display activity. The first cycle has no pressure trend. The outdoor area
-shows **BEZ DAT** for a configured station or **NASTAV WI-FI** without a
-location. The renderer supports forecasts, but fetching them and provisioning
-the station are Stage 5 work. No sample forecast is sent to the panel.
-
-[Offline preview](../docs/rust-offline-preview.png) uses an example location
-and Stage 3 measurements. Regenerate it from `firmware/` with
-
-```sh
-cargo run --locked -p meteo-core --example offline_preview > ../docs/rust-offline-preview.png
-```
 
 The renderer packs four pixels per byte in native orientation. One heap
 allocation holds the 10,000-byte frame. Run `python3 scripts/display_assets.py`
@@ -72,12 +109,10 @@ The project uses 100 Hz FreeRTOS ticks. The corrected driver polls every
 The next refresh finished without watchdog warnings even though the
 BME280 returned InvalidData. The sensor delay now allows at least 10 ms
 after soft reset, and a failed acquisition is retried once. The final
-597,616-byte image passed flash verification. On the first attempt the
-sensor returned 25.49 °C, 55.43% RH and 985.85 hPa. The light theme
-refresh took 22.054 seconds, the rail hold succeeded, and minimum free
-main task stack was 17,388 bytes. No watchdog warnings appeared during
-that cycle. The host preview verifies the pixel layout. Physical color
-and orientation still require visual confirmation.
+597,616-byte image passed flash verification. The sensor succeeded on the first attempt.
+The light theme refreshed, the rail hold succeeded and minimum free main
+task stack was 17,388 bytes. No watchdog warnings appeared during that
+cycle. The user confirmed the offline dashboard matched the original.
 
 ## Stage 2 board probe (historical)
 
@@ -159,18 +194,14 @@ to check both optional features.
 
 The offline verification image (534,368 bytes, `short-wakes`) was flashed
 to app0 and the hash verified. USB timestamps showed two 20-second cycles.
-The BME280 answered at 0x77 on all three boots. The first pressure was
-985.55 hPa, the next two were 985.56 hPa and both deltas were zero after
-the threshold. The ADC reported 4.071–4.073 V with USB connected. These
-are functional checks, not calibration against reference instruments.
+The BME280 answered at 0x77 on all three boots. Pressure history was absent on the
+first wake. Both subsequent changes were below the display threshold.
+ADC readings with USB connected were functional checks only.
 
 The HAL uses the older ESP-IDF I2C driver, which issues a startup warning
 on IDF 5.5.5. The rail shutdown and hold calls succeeded. Physical rail
 voltage, sleep current and behavior with a disconnected sensor have not
 been measured.
 
-The next normal timer wake was logged at 09:42:03 after 09:27:07,
-an observed 896 seconds against the 900-second target. This is one
-USB-timestamped interval. Check repeated intervals before adjusting
-the timer. The retained 985.5605 hPa and new 985.68 hPa produced
-a +0.12 hPa change. The board again reported a successful rail hold.
+One subsequent 15-minute timer cycle measured 896 seconds by USB timestamps.
+The pressure change used the retained reading and the rail hold succeeded.

@@ -341,3 +341,43 @@ impl Canvas<'_> {
         }
     }
 }
+
+impl Frame {
+    pub fn render_setup(&mut self, network: &str, password: &str, host: &str) {
+        let _ = self.clear(White);
+        let mut c = Canvas {
+            frame: self,
+            ink: Black,
+            paper: White,
+        };
+        c.text(8, 9, 2, "Mini Meteo", Black);
+        c.rect(8, 32, 184, 1, Black);
+        for (y, label) in [(46, "1. Join this Wi-Fi"), (129, "2. Open in your browser")] {
+            c.rect(8, y - 1, 3, 9, Yellow);
+            c.text(15, y, 1, label, Black);
+        }
+        c.text(8, 60, 2, network, Black);
+        c.text(8, 86, 1, "Wi-Fi password", Black);
+        c.text(8, 98, 2, password, Black);
+        c.text(8, 143, 1, &format!("http://{host}"), Black);
+        c.text(8, 173, 1, "Stay connected if your phone", Black);
+        c.text(8, 185, 1, "says there is no internet.", Black);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn setup_and_dashboard_replace_each_other() {
+        let mut frame = Frame::allocate().unwrap();
+        frame.render_setup("Mini-Meteo-DEMO", "AAAAAAAAAAAA", "example.test");
+        let setup = frame.bytes().to_vec();
+        frame.render_setup("Mini-Meteo-DEMO", "BBBBBBBBBBBB", "example.test");
+        assert_ne!(setup, frame.bytes());
+        frame.render(&Dashboard::default());
+        let mut clean = Frame::allocate().unwrap();
+        clean.render(&Dashboard::default());
+        assert_eq!(frame.bytes(), clean.bytes());
+    }
+}
