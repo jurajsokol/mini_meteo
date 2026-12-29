@@ -1,12 +1,13 @@
-import '../view_models/theme_view_model.dart';
-
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../view_models/theme_view_model.dart';
 import 'appearance_settings.dart';
+import 'station_sheet.dart';
 import 'chart.dart';
 import 'display.dart';
+import 'pixels.dart';
 import '../models/sample.dart';
 import '../view_models/dashboard_view_model.dart';
 
@@ -63,55 +64,18 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   }
 
   Future<void> menu(bool settings) async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (settings) ...[
-                AppearanceSettings(model: widget.theme),
-                if (!widget.persistent)
-                  const ListTile(
-                    title: Text(
-                      'Secure storage unavailable. Sign in again after closing the app.',
-                    ),
-                  ),
-                ListTile(
-                  leading: Icon(
-                    Icons.add_circle_outline,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  title: const Text('Pair station'),
-                  onTap: () => Navigator.pop(context, 'pair'),
-                ),
-                ListTile(
-                  leading: Icon(
-                    Icons.logout,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                  title: const Text('Sign out'),
-                  onTap: () => Navigator.pop(context, 'logout'),
-                ),
-              ] else
-                for (final entry in widget.devices.entries)
-                  ListTile(
-                    title: Text(entry.value),
-                    selected: entry.key == widget.station,
-                    trailing: entry.key == widget.station
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: () => Navigator.pop(context, entry.key),
-                  ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final choice = settings
+        ? await showSettings(
+            context,
+            widget.theme,
+            persistent: widget.persistent,
+          )
+        : await chooseStation(
+            context,
+            widget.theme,
+            widget.devices,
+            widget.station,
+          );
     if (!mounted || choice == null) return;
     if (!settings) {
       widget.onSwitch(choice);
@@ -122,12 +86,14 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     }
   }
 
-  Widget replica(double side) {
+  Widget replica(double width) {
+    const area = DisplayPainter.readings;
+    final scale = width / area.width;
     Widget target(Metric item, int x, int y, int w, int h) => Positioned(
-      left: x * side / 200,
-      top: y * side / 200,
-      width: w * side / 200,
-      height: h * side / 200,
+      left: (x - area.left) * scale,
+      top: (y - area.top) * scale,
+      width: w * scale,
+      height: h * scale,
       child: Semantics(
         button: true,
         label: item.title,
@@ -138,257 +104,370 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
         ),
       ),
     );
-    return SizedBox.square(
-      dimension: side,
+    return SizedBox(
+      width: width,
+      height: area.height * scale,
       child: Stack(
         children: [
           Positioned.fill(
             child: RepaintBoundary(
-              child: ListenableBuilder(
-                listenable: widget.theme,
-                builder: (context, _) => CustomPaint(
-                  painter: DisplayPainter(
-                    model.samples.first,
-                    darkOverride: widget.theme.replica.darkOverride,
-                  ),
+              child: CustomPaint(
+                painter: DisplayPainter(
+                  model.samples.first,
+                  readingsOnly: true,
+                  darkOverride: widget.theme.replica.darkOverride,
                 ),
               ),
             ),
           ),
-          target(Metric.voltage, 90, 0, 45, 24),
-          target(Metric.battery, 135, 0, 65, 24),
-          target(Metric.temperature, 0, 24, 106, 58),
-          target(Metric.outdoor, 0, 82, 106, 56),
-          target(Metric.probability, 0, 138, 106, 15),
-          target(Metric.precipitation, 0, 153, 106, 15),
-          target(Metric.low, 0, 168, 53, 18),
-          target(Metric.high, 53, 168, 53, 18),
-          target(Metric.humidity, 106, 24, 94, 42),
-          target(Metric.dew, 106, 66, 94, 40),
-          target(Metric.pressure, 106, 106, 94, 40),
-          target(Metric.trend, 106, 146, 94, 40),
+          target(Metric.temperature, 8, 28, 98, 54),
+          target(Metric.outdoor, 8, 82, 98, 56),
+          target(Metric.probability, 8, 138, 98, 15),
+          target(Metric.precipitation, 8, 153, 98, 15),
+          target(Metric.low, 8, 168, 48, 13),
+          target(Metric.high, 56, 168, 50, 13),
+          target(Metric.humidity, 106, 28, 86, 38),
+          target(Metric.dew, 106, 66, 86, 40),
+          target(Metric.pressure, 106, 106, 86, 40),
+          target(Metric.trend, 106, 146, 86, 35),
         ],
       ),
     );
   }
 
   ColorScheme get colors => Theme.of(context).colorScheme;
+  TextStyle label(double size, {bool muted = false}) => TextStyle(
+    fontSize: size,
+    fontWeight: FontWeight.w500,
+    color: muted ? colors.onSurfaceVariant : colors.onSurface,
+  );
 
-  Widget _header() => Padding(
-    padding: const EdgeInsets.only(left: 8),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextButton(
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  foregroundColor: colors.onSurface,
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => menu(false),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        widget.devices[widget.station]!,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 23,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                    ),
-                    Icon(
-                      Icons.keyboard_arrow_down,
-                      size: 24,
-                      color: colors.primary,
-                    ),
-                  ],
-                ),
-              ),
-              InkWell(
-                onTap: model.refresh,
-                borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+  Widget status(double p, {bool wide = false}) {
+    final sample = model.samples.firstOrNull;
+    final battery = sample?[Metric.battery];
+    final voltage = sample?[Metric.voltage];
+    final low = battery != null && battery < 20;
+    final outline = low ? colors.error : colors.onSurface;
+    final style = label(p * 8, muted: true);
+    Widget power(Metric metric, Widget child) => Flexible(
+      flex: 3,
+      child: Semantics(
+        button: true,
+        label: metric.title,
+        child: InkWell(
+          onTap: () => model.selectMetric(metric),
+          child: Center(
+            child: FittedBox(fit: BoxFit.scaleDown, child: child),
+          ),
+        ),
+      ),
+    );
+    return DefaultTextStyle.merge(
+      style: style,
+      maxLines: 1,
+      child: Row(
+        children: [
+          Expanded(
+            flex: wide ? 4 : 9,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: model.sync,
+                child: InkWell(
+                  onTap: model.refresh,
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        model.failed
-                            ? Icons.sync_problem_outlined
-                            : Icons.sync_rounded,
-                        size: 16,
-                        color: model.failed ? colors.error : colors.primary,
+                        model.failed ? Icons.sync_problem : Icons.refresh,
+                        size: p * 11,
+                        color: model.failed ? colors.error : style.color,
                       ),
-                      const SizedBox(width: 6),
+                      SizedBox(width: 2 * p),
                       Flexible(
                         child: Text(
-                          model.sync,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: model.failed
-                                ? colors.error
-                                : colors.onSurfaceVariant,
-                          ),
+                          sample == null || model.failed
+                              ? model.sync
+                              : '${sample.intervalMinutes}m',
+                          overflow: TextOverflow.ellipsis,
+                          style: model.failed
+                              ? TextStyle(color: colors.error)
+                              : null,
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-            ],
+            ),
           ),
-        ),
-        IconButton.filledTonal(
-          style: IconButton.styleFrom(
-            backgroundColor: colors.surfaceContainerHigh,
-            foregroundColor: colors.onSurface,
-          ),
-          tooltip: 'Settings',
-          icon: const Icon(Icons.settings_outlined, size: 26),
-          onPressed: () => menu(true),
-        ),
-      ],
-    ),
-  );
-
-  Widget _history(double side, BoxConstraints bounds) => Column(
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          if (sample != null && !model.failed) ...[
+            power(
+              Metric.voltage,
+              Text('${voltage?.toStringAsFixed(2) ?? "--"} V'),
+            ),
+            SizedBox(width: 2 * p),
+            power(
+              Metric.battery,
+              Row(
                 children: [
                   Text(
-                    model.metric.title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 19,
-                      letterSpacing: -0.3,
+                    '${battery?.round() ?? "--"}%',
+                    style: low ? TextStyle(color: outline) : null,
+                  ),
+                  SizedBox(width: 3 * p),
+                  Container(
+                    width: p * 13,
+                    height: p * 7,
+                    padding: EdgeInsets.all(.8 * p),
+                    decoration: BoxDecoration(
+                      border: Border.all(width: .7 * p, color: outline),
+                      borderRadius: BorderRadius.circular(p),
+                    ),
+                    child: FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: ((battery ?? 0) / 100).clamp(0, 1),
+                      child: ColoredBox(color: low ? red : yellow),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    model.days == 1
-                        ? 'Last 24 hours'
-                        : 'Last ${model.days} days',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
+                  Container(width: p, height: 3 * p, color: outline),
                 ],
               ),
             ),
-            if (model.samples.first[model.metric] case final value?)
-              Container(
-                margin: const EdgeInsets.only(left: 8),
-                decoration: BoxDecoration(
-                  color: colors.primaryContainer,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                child: Text(
-                  model.metric.format(value),
-                  style: TextStyle(
-                    color: colors.onPrimaryContainer,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget header(double p, bool wide, double bar) {
+    final name = widget.devices[widget.station]!;
+    final location = model.samples.firstOrNull?.location;
+    return Column(
+      children: [
+        SizedBox(
+          height: bar,
+          child: Row(
+            children: [
+              Image.asset(
+                'assets/mini_meteo.png',
+                width: 15 * p,
+                filterQuality: FilterQuality.none,
+              ),
+              SizedBox(width: 4 * p),
+              PixelText('Mini Meteo', p, colors.onSurface),
+              SizedBox(width: wide ? 12 * p : 6 * p),
+              Expanded(
+                child: Tooltip(
+                  message: location == null || location == name
+                      ? name
+                      : '$name · $location',
+                  child: InkWell(
+                    onTap: () => menu(false),
+                    child: Row(
+                      children: [
+                        Icon(Icons.location_on, color: red, size: p * 10),
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: label(p * 9),
+                          ),
+                        ),
+                        Icon(
+                          Icons.expand_more,
+                          size: 10 * p,
+                          color: colors.onSurface,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-          ],
+              if (wide) ...[
+                SizedBox(width: p * 112, child: status(p, wide: true)),
+                SizedBox(width: p * 7),
+              ],
+              IconButton(
+                tooltip: 'Settings',
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints.tightFor(
+                  width: math.max(44, p * 14),
+                  height: bar,
+                ),
+                icon: Icon(
+                  Icons.settings_outlined,
+                  size: p * 12,
+                  color: colors.onSurface,
+                ),
+                onPressed: () => menu(true),
+              ),
+            ],
+          ),
         ),
-      ),
-      const SizedBox(height: 12),
-      if (model.history)
-        SegmentedButton<int>(
-          segments: const [
-            ButtonSegment(value: 1, label: Text('24 h')),
-            ButtonSegment(value: 7, label: Text('7 days')),
-            ButtonSegment(value: 30, label: Text('30 days')),
-          ],
-          selected: {model.days},
-          onSelectionChanged: (v) => model.selectPeriod(v.first),
-        ),
-      if (model.history && model.loading) const LinearProgressIndicator(),
-      Padding(
-        padding: const EdgeInsets.all(8),
-        child: CustomPaint(
-          size: Size(side - 16, (bounds.maxHeight * 0.17).clamp(118.0, 180.0)),
-          painter: HistoryChart(
-            model.samples,
-            model.metric,
-            model.days,
-            model.end,
-            colors,
-            Theme.of(context).textTheme.bodySmall?.fontFamily,
+        if (!wide) SizedBox(height: bar, child: status(p)),
+        const Divider(height: 1),
+      ],
+    );
+  }
+
+  Widget periodButton(int days, double p) {
+    final active = model.days == days;
+    final radius = BorderRadius.circular(4 * p);
+    return Semantics(
+      selected: active,
+      button: true,
+      child: InkWell(
+        onTap: active ? null : () => model.selectPeriod(days),
+        borderRadius: radius,
+        child: SizedBox(
+          width: math.max(44, 26 * p),
+          child: Center(
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                vertical: p * 1.6,
+                horizontal: p * 4,
+              ),
+              decoration: BoxDecoration(
+                color: active ? colors.primaryContainer : null,
+                borderRadius: radius,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  days == 1 ? '24h' : '${days}d',
+                  style: label(p * 8).copyWith(
+                    color: active
+                        ? colors.onPrimaryContainer
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
-      const SizedBox(height: 6),
-      FilledButton.tonal(
-        style: FilledButton.styleFrom(
-          backgroundColor: colors.surfaceContainerHigh,
-          foregroundColor: colors.primary,
+    );
+  }
+
+  Widget history(double p, double bar) {
+    final metric = model.metric;
+    final current = model.samples.first[metric];
+    return Column(
+      children: [
+        SizedBox(
+          height: bar,
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  label: '${metric.title} history',
+                  value: current == null ? '--' : metric.format(current),
+                  child: PopupMenuButton<Metric>(
+                    tooltip: 'Select reading',
+                    initialValue: metric,
+                    onSelected: model.selectMetric,
+                    itemBuilder: (_) => [
+                      for (final item in Metric.values)
+                        PopupMenuItem(
+                          value: item,
+                          child: Text(item.chartTitle),
+                        ),
+                    ],
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: ExcludeSemantics(
+                              child: Text(
+                                metric.chartTitle,
+                                style: label(10 * p)
+                                    .copyWith(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: p * 2),
+                        Icon(
+                          Icons.expand_more,
+                          size: p * 11,
+                          color: colors.onSurface,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              for (final days in [1, 7, 30]) periodButton(days, p),
+            ],
+          ),
         ),
-        onPressed: () => model.selectPeriod(model.history ? 1 : 7),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                model.history ? 'Back to 24 hours' : 'View history',
-                style: const TextStyle(fontSize: 15),
-                textAlign: TextAlign.center,
+        SizedBox(
+          height: 2,
+          child: model.loading ? const LinearProgressIndicator() : null,
+        ),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 4 * p),
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: HistoryChart(
+                model.samples,
+                metric,
+                model.days,
+                model.end,
+                p,
+                colors.onSurface,
+                widget.theme.dynamicColors ? colors.primary : yellow,
+                colors.onSurfaceVariant,
+                Theme.of(context).textTheme.bodyMedium?.fontFamily,
               ),
             ),
-            const SizedBox(width: 6),
-            Icon(model.history ? Icons.arrow_back : Icons.arrow_forward),
-          ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: model,
+    listenable: Listenable.merge([model, widget.theme]),
     builder: (context, _) => Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, bounds) {
-            final side = math.min(
-              bounds.maxWidth - 24,
-              (bounds.maxHeight * 0.52).clamp(300.0, 480.0),
+            final wide =
+                bounds.maxWidth >= 740 &&
+                bounds.maxWidth >= bounds.maxHeight * 1.12;
+            final width = math.min(
+              bounds.maxWidth * (wide ? .95 : .91),
+              wide ? math.max(700.0, bounds.maxHeight * 1.92) : 600.0,
             );
+            final p = width / (wide ? 322 : 176);
+            final bar = math.max(44.0, p * 22);
+            // Keep the station's bitmap pixels square at every window size.
+            final stationWidth = wide ? width * .435 : width;
+            final stationHeight =
+                stationWidth / DisplayPainter.readings.size.aspectRatio;
+            final gap = p * (wide ? 7 : 6);
+            final available =
+                bounds.maxHeight - bar * (wide ? 1 : 2) - p * 19 - 2;
+            final sample = model.samples.firstOrNull;
             return RefreshIndicator(
               onRefresh: model.refresh,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Center(
                   child: SizedBox(
-                    width: side,
+                    width: width,
                     child: Column(
                       children: [
-                        _header(),
-                        const SizedBox(height: 18),
-                        if (model.samples.isEmpty)
+                        header(p, wide, bar),
+                        if (sample == null)
                           SizedBox(
-                            height: side,
+                            height: available.clamp(160, 600),
                             child: Center(
                               child: model.loading
                                   ? const CircularProgressIndicator()
@@ -399,9 +478,77 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                             ),
                           )
                         else ...[
-                          replica(side),
-                          const SizedBox(height: 22),
-                          _history(side, bounds),
+                          if (wide)
+                            SizedBox(
+                              height: math.max(
+                                stationHeight + 2 * gap,
+                                available,
+                              ),
+                              child: Row(
+                                children: [
+                                  replica(stationWidth),
+                                  Padding(
+                                    padding: EdgeInsets.all(gap),
+                                    child: const VerticalDivider(width: 1),
+                                  ),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: gap * .6,
+                                      ),
+                                      child: history(p, bar),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else ...[
+                            SizedBox(height: gap),
+                            replica(stationWidth),
+                            SizedBox(height: gap),
+                            const Divider(height: 1),
+                            SizedBox(
+                              height: math.max(
+                                bar + 70 * p,
+                                available - stationHeight - 2 * gap - 1,
+                              ),
+                              child: history(p, bar),
+                            ),
+                          ],
+                          const Divider(height: 1),
+                          SizedBox(
+                            height: p * 19,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'pred ${forecastAgeLabel(sample)}',
+                                      style: label(p * 7.5, muted: true)
+                                          .copyWith(
+                                            color:
+                                                (sample.forecastAge ?? 0) >= 60
+                                                ? red
+                                                : null,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(width: p * 3),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Open-Meteo',
+                                      style: label(p * 7.5, muted: true),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ],
                     ),
@@ -414,4 +561,21 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       ),
     ),
   );
+}
+
+extension on Metric {
+  String get chartTitle => switch (this) {
+    Metric.temperature => 'Vnútri °C',
+    Metric.outdoor => 'Vonku °C',
+    Metric.humidity => 'Vlhkosť %',
+    Metric.dew => 'Rosný bod °C',
+    Metric.pressure => 'Tlak hPa',
+    Metric.trend => 'Trend hPa',
+    Metric.voltage => 'Napätie V',
+    Metric.battery => 'Batéria %',
+    Metric.probability => 'Zrážky %',
+    Metric.precipitation => 'Zrážky mm',
+    Metric.low => 'Min °C',
+    Metric.high => 'Max °C',
+  };
 }

@@ -22,7 +22,7 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
-  gtk_window_set_default_size(window, 460, 840);
+  gtk_window_set_default_size(window, 1100, 620);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -36,6 +36,9 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_title(window, "Mini Meteo");
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  g_autofree gchar* icon_path = g_build_filename(
+      fl_dart_project_get_assets_path(project), "assets", "mini_meteo.png", nullptr);
+  gtk_window_set_icon_from_file(window, icon_path, nullptr);
   // The software renderer needs Skia text, not Impeller text.
   if (g_strcmp0(g_getenv("FLUTTER_LINUX_RENDERER"), "software") == 0) {
     fl_dart_project_set_enable_impeller(project, FALSE);

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../view_models/session_view_model.dart';
+import 'station_sheet.dart';
 
 class PairingPage extends StatefulWidget {
   const PairingPage({super.key, required this.theme, required this.model});
@@ -118,25 +119,35 @@ class _PairingState extends State<PairingPage> {
                         onSubmitted: (_) => submit(),
                       ),
                     ] else ...[
-                      DropdownButtonFormField<String>(
-                        initialValue: selected,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Station'),
-                        items: [
-                          for (final entry in model.devices.entries)
-                            DropdownMenuItem(
-                              value: entry.key,
-                              child: Text(
-                                '${entry.value} · ${entry.key.substring(0, 6)}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          const DropdownMenuItem(
-                            value: '',
-                            child: Text('Add a new station'),
+                      InkWell(
+                        onTap: busy
+                            ? null
+                            : () async {
+                                FocusScope.of(context).unfocus();
+                                final id = await chooseStation(
+                                  context,
+                                  widget.theme,
+                                  model.devices,
+                                  selected,
+                                  pairing: true,
+                                );
+                                if (mounted && id != null) {
+                                  model.selectReplacement(id);
+                                }
+                              },
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            labelText: 'Station',
+                            enabled: !busy,
+                            suffixIcon: const Icon(Icons.arrow_drop_down),
                           ),
-                        ],
-                        onChanged: busy ? null : model.selectReplacement,
+                          child: Text(
+                            selected.isEmpty
+                                ? 'Add a new station'
+                                : '${model.devices[selected]} · ${selected.substring(0, 6)}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 14),
                       if (selected.isNotEmpty)

@@ -60,6 +60,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/Adafruit-GFX-LICENSE.txt
+    - assets/mini_meteo.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -10,11 +10,15 @@ class HistoryChart extends CustomPainter {
     this.metric,
     this.days,
     this.end,
-    this.colors,
+    this.pixel,
+    this.ink,
+    this.accent,
+    this.muted,
     this.fontFamily,
   );
+  final double pixel;
+  final Color ink, accent, muted;
   final String? fontFamily;
-  final ColorScheme colors;
   final List<Sample> samples;
   final Metric metric;
   final int days;
@@ -35,29 +39,30 @@ class HistoryChart extends CustomPainter {
         high = math.max(high, value);
       }
     }
+    final p = pixel;
+    final fontSize = (p * (size.width >= 460 ? 6.4 : 7)).clamp(11.0, 28.0);
+    final style = TextStyle(
+      fontSize: fontSize,
+      fontFamily: fontFamily,
+      color: muted,
+      fontWeight: FontWeight.w500,
+    );
+    final painter = TextPainter(textDirection: TextDirection.ltr);
+    double measure(String value) {
+      painter.text = TextSpan(text: value, style: style);
+      painter.layout(maxWidth: size.width);
+      return painter.width;
+    }
+
     void label(String value, double x, double y, {double align = 0}) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: value,
-          style: TextStyle(
-            fontFamily: fontFamily,
-            color: colors.onSurfaceVariant,
-            fontSize: 12,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
+      final length = measure(value);
       painter.paint(
         canvas,
         Offset(
-          (x - align * painter.width).clamp(
-            0.0,
-            math.max(0.0, size.width - painter.width),
-          ),
+          (x - align * length).clamp(0, size.width - length),
           y - painter.height / 2,
         ),
       );
-      painter.dispose();
     }
 
     if (!low.isFinite) {
@@ -65,86 +70,144 @@ class HistoryChart extends CustomPainter {
         'No readings in this period',
         size.width / 2,
         size.height / 2,
-        align: 0.5,
+        align: .5,
       );
+      painter.dispose();
       return;
     }
-    final padding = math.max(
-      metric == Metric.voltage ? 0.01 : 0.1,
-      (high - low) * 0.12,
-    );
-    low -= padding;
-    high += padding;
-    final decimals = high - low >= 5
+    // Choose tick spacing in whole multiples of the sensor resolution.
+    final resolution = metric == Metric.voltage ? .01 : .1;
+    final target = math.max(resolution, (high - low) / 5);
+    final magnitude = math
+        .pow(10, (math.log(target) / math.ln10).floor())
+        .toDouble();
+    final step =
+        [1, 2, 5, 10].firstWhere((n) => n * magnitude >= target) * magnitude;
+    low = (low / step - .12).floor() * step;
+    high = (high / step + .12).ceil() * step;
+    while (high - low < step * 3.99) {
+      low -= step;
+      high += step;
+    }
+    final ticks = ((high - low) / step).round();
+    final digits = step >= 1
         ? 0
-        : high - low >= 0.5
+        : step >= .099
         ? 1
         : 2;
-    final left = metric.unit.contains('hPa') ? 82.0 : 54.0;
-    final width = size.width - left - 16, height = size.height - 42;
+    final unit = metric.unit == '°' || metric.unit == '%' ? metric.unit : '';
+    String tick(double v) =>
+        '${(v.abs() < step / 2 ? 0 : v).toStringAsFixed(digits)}$unit';
+    final left = math.max(measure(tick(high)), measure(tick(low))) + 4 * p;
+    final top = fontSize * .7, bottom = size.height - fontSize * 2.15;
+    final timeWidth = measure(days == 1 ? '00:00' : '00/00');
+    final width = size.width - left - timeWidth / 2, height = bottom - top;
     final grid = Paint()
-      ..color = colors.outlineVariant.withValues(alpha: .5)
-      ..strokeWidth = 1;
-    for (int i = 0; i < 3; i++) {
-      final y = 10 + height * i / 2;
-      canvas.drawLine(Offset(left, y), Offset(left + width, y), grid);
-      label(
-        '${(high - (high - low) * i / 2).toStringAsFixed(decimals)}${metric.unit}',
-        0,
-        10 + height * i / 2,
-      );
+      ..color = muted.withValues(alpha: .42)
+      ..strokeWidth = .45 * p
+      ..strokeCap = StrokeCap.round;
+    final stride = (ticks * fontSize * 1.25 / height).ceil().clamp(1, ticks);
+    for (int i = 0; i <= ticks; i += stride) {
+      final y = top + height * i / ticks;
+      label(tick(high - step * i), 0, y);
+      for (double x = left; x < left + width + 2 * p; x += 2.5 * p) {
+        canvas.drawLine(Offset(x, y), Offset(x + .1 * p, y), grid);
+      }
     }
     String pad(int n) => n.toString().padLeft(2, '0');
-    final step = width < 190 ? 2 : 1;
-    for (int i = 0; i <= 4; i += step) {
-      final time = start.add(Duration(hours: days * 6 * i)).toLocal();
+    final capacity = width / (timeWidth + fontSize * .55);
+    final divisions = capacity >= 6 && size.width >= 460
+        ? 6
+        : capacity >= 4
+        ? 4
+        : capacity >= 3
+        ? 3
+        : 2;
+    final span = end.difference(start).inMilliseconds;
+    for (int i = 0; i <= divisions; i++) {
+      final time = start
+          .add(Duration(milliseconds: span * i ~/ divisions))
+          .toLocal();
+      final x = left + width * i / divisions;
       label(
         days == 1
             ? '${pad(time.hour)}:${pad(time.minute)}'
             : '${time.day}/${time.month}',
-        left + width * i / 4,
-        size.height - 10,
-        align: 0.5,
+        x,
+        size.height - fontSize * .65,
+        align: .5,
       );
     }
+    painter.dispose();
     final pen = Paint()
-      ..color = colors.primary
-      ..strokeWidth = 2.4
-      ..strokeCap = StrokeCap.round;
-    Offset? previous;
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = .95 * p
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final run = <Offset>[];
+    Offset? latest;
     for (final point in points) {
       if (point.value == null) {
-        previous = null;
+        _drawRun(canvas, run, pen);
+        run.clear();
         continue;
       }
-      final x =
-          left +
-          width *
-              point.time.difference(start).inMilliseconds /
-              Duration(days: days).inMilliseconds;
-      final y = 10 + height * (high - point.value!) / (high - low);
-      final pos = Offset(x, y);
-      if (previous == null) {
-        canvas.drawCircle(pos, 1.8, pen);
-      } else {
-        canvas.drawLine(previous, pos, pen);
-      }
-      previous = pos;
-    }
-    if (previous != null) {
-      canvas.drawCircle(
-        previous,
-        7,
-        Paint()..color = colors.primary.withValues(alpha: 0.2),
+      latest = Offset(
+        left + width * point.time.difference(start).inMilliseconds / span,
+        top + height * (high - point.value!) / (high - low),
       );
-      canvas.drawCircle(previous, 3.5, pen);
+      run.add(latest);
     }
+    _drawRun(canvas, run, pen);
+    if (latest != null) {
+      canvas.drawCircle(latest, 2.1 * p, Paint()..color = accent);
+      canvas.drawCircle(latest, 2.1 * p, pen..strokeWidth = .7 * p);
+    }
+  }
+
+  // Limit each tangent to both adjacent slopes so the curve never invents
+  // extrema, including when observations are unevenly spaced.
+  void _drawRun(Canvas canvas, List<Offset> run, Paint pen) {
+    if (run.isEmpty) return;
+    if (run.length == 1) {
+      canvas.drawCircle(run.first, pixel, Paint()..color = ink);
+      return;
+    }
+    double slope(int i) {
+      final delta = run[i + 1] - run[i];
+      return delta.dx > 0 ? delta.dy / delta.dx : 0;
+    }
+
+    double tangent(int i) {
+      if (i == 0) return slope(0);
+      if (i == run.length - 1) return slope(i - 1);
+      final a = slope(i - 1), b = slope(i);
+      return a * b <= 0 ? 0 : 2 * a * b / (a + b);
+    }
+
+    final path = Path()..moveTo(run.first.dx, run.first.dy);
+    for (int i = 1; i < run.length; i++) {
+      final a = run[i - 1], b = run[i], dx = (b.dx - a.dx) / 3;
+      path.cubicTo(
+        a.dx + dx,
+        a.dy + dx * tangent(i - 1),
+        b.dx - dx,
+        b.dy - dx * tangent(i),
+        b.dx,
+        b.dy,
+      );
+    }
+    canvas.drawPath(path, pen);
   }
 
   @override
   bool shouldRepaint(HistoryChart old) =>
+      old.pixel != pixel ||
       old.fontFamily != fontFamily ||
-      old.colors != colors ||
+      old.muted != muted ||
+      old.ink != ink ||
+      old.accent != accent ||
       old.samples != samples ||
       old.days != days ||
       old.end != end ||

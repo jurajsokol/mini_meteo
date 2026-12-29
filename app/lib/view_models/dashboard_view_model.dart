@@ -31,7 +31,6 @@ class DashboardViewModel extends ChangeNotifier {
   Metric get metric => _metric;
   int _days = 1, _loadedDays = 0;
   int get days => _days;
-  bool get history => days != 1;
   bool _loading = false, _failed = false;
   bool get loading => _loading;
   bool get failed => _failed;

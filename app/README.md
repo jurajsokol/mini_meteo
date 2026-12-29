@@ -15,9 +15,10 @@ Under **Settings → Replica display**, choose **Station** to follow the ESP32
 (default), or **White** or **Black** to override the background in the app.
 This preference applies to all stations and leaves the physical display unchanged.
 
-The dashboard checks for new readings every minute. Tap the sync time to
-refresh manually. Tap a reading on the e-paper display to chart it, then
-choose **View history** for 7 or 30 days. Chart times use the local clock.
+The dashboard checks for new readings every minute. Tap the refresh
+interval to sync manually. Tap a reading, battery percentage or voltage, or use
+the chart title menu to choose a metric. Select **24h**, **7d** or **30d**. Chart times use the local clock.
+The chart sits beside the readings in wide windows and below them on phones.
 
 The app saves a refresh token in platform secure storage when available.
 On Linux, this requires an unlocked Secret Service keyring. Without one,
@@ -37,6 +38,11 @@ up the backend and the ignored `local/cloud.json` at the repository root.
 4. Press **F5**. Set a breakpoint in `lib/main.dart` before launching to stop
    at startup. Both [launch profiles](.vscode/launch.json) read the ignored
    `../local/cloud.json`. Restart the debug session after changing that file.
+
+On GNOME Wayland, run `sh linux/install-debug-icon.sh` once from `app/`
+to show the icon in the dock and app switcher. Restart the app after
+registration. The script creates a hidden per-user desktop entry pointing
+to this checkout. Run it again if you move the project.
 
 ## Linux desktop
 

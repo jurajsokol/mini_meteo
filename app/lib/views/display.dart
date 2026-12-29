@@ -2,18 +2,36 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bitmaps.dart' as bits;
 import '../models/sample.dart';
+import 'pixels.dart';
 
 const yellow = Color(0xffffc000), red = Color(0xffff2010);
 
+String forecastAgeLabel(Sample sample) {
+  final age = sample.forecastAge;
+  return age == null
+      ? '--'
+      : age < 60
+      ? '$age min'
+      : age >= 5940
+      ? '99h+'
+      : '${age ~/ 60}h ${age % 60}m';
+}
+
 class DisplayPainter extends CustomPainter {
-  DisplayPainter(this.sample, {bool? darkOverride})
+  DisplayPainter(this.sample, {this.readingsOnly = false, bool? darkOverride})
     : dark = darkOverride ?? sample.dark;
   final Sample sample;
   late Canvas canvas;
   final brush = Paint()..isAntiAlias = false;
   final bool dark;
+  final bool readingsOnly;
+  static const readings = Rect.fromLTWH(8, 28, 184, 153);
   Color get ink => dark ? Colors.white : Colors.black;
-  Color get paper => dark ? Colors.black : Colors.white;
+  Color get paper => dark
+      ? Colors.black
+      : readingsOnly
+      ? paperWhite
+      : Colors.white;
 
   void box(int x, int y, int w, int h, [Color? color]) {
     canvas.drawRect(
@@ -23,22 +41,13 @@ class DisplayPainter extends CustomPainter {
   }
 
   void text(int x, int y, String value, [int scale = 1, Color? color]) {
-    for (final code in value.codeUnits) {
-      final glyph = code == 176
-          ? 248
-          : code < 256
-          ? code
-          : 63;
-      for (int i = 0; i < 5; i++) {
-        final column = bits.font[glyph * 5 + i];
-        for (int j = 0; j < 8; j++) {
-          if (column & (1 << j) != 0) {
-            box(x + i * scale, y + j * scale, scale, scale, color);
-          }
-        }
-      }
-      x += scale * 6;
-    }
+    drawPixels(
+      canvas,
+      value,
+      Offset(x.toDouble(), y.toDouble()),
+      scale.toDouble(),
+      color ?? ink,
+    );
   }
 
   String number(Metric key, [int digits = 0]) =>
@@ -171,14 +180,9 @@ class DisplayPainter extends CustomPainter {
         color,
       );
     }
+    if (readingsOnly) return;
     final age = sample.forecastAge;
-    final label = age == null
-        ? '--'
-        : age < 60
-        ? '$age min'
-        : age >= 5940
-        ? '99h+'
-        : '${age ~/ 60}h ${age % 60}m';
+    final label = forecastAgeLabel(sample);
     text(8, 187, 'pred $label', 1, (age ?? 0) >= 60 ? red : ink);
     text(114, 187, 'Open-Meteo');
   }
@@ -197,10 +201,12 @@ class DisplayPainter extends CustomPainter {
   void paint(Canvas target, Size size) {
     canvas = target;
     canvas.save();
-    canvas.scale(size.width / 200, size.height / 200);
-    canvas.clipRect(const Rect.fromLTWH(0, 0, 200, 200));
+    final area = readingsOnly ? readings : const Rect.fromLTWH(0, 0, 200, 200);
+    canvas.scale(size.width / area.width, size.height / area.height);
+    canvas.translate(-area.left, -area.top);
+    canvas.clipRect(area);
     box(0, 0, 200, 200, paper);
-    status();
+    if (!readingsOnly) status();
     box(106, 29, 1, 151);
     box(8, 81, 92, 1);
     temperature(29, true);
@@ -235,5 +241,7 @@ class DisplayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(DisplayPainter oldDelegate) =>
-      oldDelegate.sample != sample || oldDelegate.dark != dark;
+      oldDelegate.readingsOnly != readingsOnly ||
+      oldDelegate.sample != sample ||
+      oldDelegate.dark != dark;
 }

@@ -16,6 +16,7 @@ import 'view_models/theme_view_model.dart';
 import 'view_models/dashboard_view_model.dart';
 import 'views/dashboard.dart';
 import 'views/pairing_page.dart';
+import 'views/pixels.dart';
 
 SupabaseClient _client() {
   const url = String.fromEnvironment('SUPABASE_URL');
@@ -143,12 +144,30 @@ class _MiniMeteoState extends State<MiniMeteo> with WidgetsBindingObserver {
       seedColor: palette?.light ?? const Color(0xFFFFC000),
       brightness: dark ? Brightness.dark : Brightness.light,
       primary: primary,
-      primaryContainer: dark ? palette?.darkContainer : palette?.lightContainer,
+      surface: dark ? Colors.black : paperWhite,
+      surfaceContainerHigh: dark ? const Color(0xff29292c) : paperWhite,
+      surfaceContainerHighest: dark ? const Color(0xff39393d) : paperWhite,
+      onSurface: dark ? paperWhite : const Color(0xff262422),
+      onSurfaceVariant: dark
+          ? const Color(0xffc1bdb7)
+          : const Color(0xff706c68),
+      outlineVariant: dark ? const Color(0xff46433f) : const Color(0xffd0cdc7),
+      primaryContainer: dark
+          ? palette?.darkContainer ?? const Color(0xff594414)
+          : palette?.lightContainer ?? const Color(0xffffe39b),
+      onPrimaryContainer: dark ? Colors.white : Colors.black,
       onPrimary: dark ? Colors.black : Colors.white,
     );
     return ThemeData(
       colorScheme: scheme,
-      scaffoldBackgroundColor: dark ? Colors.black : Colors.white,
+      scaffoldBackgroundColor: scheme.surface,
+      popupMenuTheme: PopupMenuThemeData(
+        color: scheme.surfaceContainerHighest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: dark ? BorderSide(color: scheme.outline) : BorderSide.none,
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: scheme.surfaceContainerLow,
