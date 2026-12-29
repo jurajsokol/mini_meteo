@@ -1,4 +1,4 @@
-use crate::{network, preferences::Preferences, Result};
+use crate::{cloud::PROJECT, network, preferences::Preferences, Result};
 use esp_idf_svc::{
     sys,
     wifi::{AccessPointConfiguration, AuthMethod, Configuration, EspWifi, WifiDeviceId},
@@ -23,7 +23,7 @@ pub fn run(
     prefs: &mut Preferences,
     voltage: Option<f32>,
     show: impl FnOnce(&str, &str, &str) -> Result<()>,
-) -> Result<()> {
+) -> Result<bool> {
     // Enable the radio as an entropy source before generating the one-time key.
     wifi.set_configuration(&Configuration::Client(Default::default()))?;
     wifi.start()?;
@@ -63,6 +63,7 @@ pub fn run(
 
     let mut session = Session {
         stage: Stage::Wifi,
+        pair: false,
         prefs,
         voltage,
         last: Instant::now(),
@@ -92,11 +93,12 @@ pub fn run(
             Err(e) => return Err(e.into()),
         }
     }
-    Ok(())
+    Ok(session.pair)
 }
 
 struct Session<'a> {
     stage: Stage,
+    pair: bool,
     prefs: &'a mut Preferences,
     voltage: Option<f32>,
     last: Instant,
@@ -182,11 +184,30 @@ impl Session<'_> {
             ("GET", "/state") => text(self.stage.name()),
             ("GET", "/cloud") => {
                 let info = serde_json::json!({
-                    "available": false,
-                    "enabled": false,
+                    "available": !PROJECT.is_empty(),
+                    "enabled": self.prefs.token.is_some(),
                     "configured": self.prefs.config.is_some(),
                 });
                 json(info.to_string())
+            }
+            ("POST", "/cloud") => {
+                if matches!(self.stage, Stage::Testing(_)) {
+                    return Err((409, "Setup busy."));
+                }
+                match r.field("action").as_deref() {
+                    Some("disable") if self.prefs.token.is_some() => {
+                        self.prefs.disable().map_err(|_| storage)?;
+                        self.last = Instant::now();
+                        text("Cloud sync off.")
+                    }
+                    Some("pair") if !PROJECT.is_empty() && self.prefs.config.is_some() => {
+                        self.pair = true;
+                        self.stage = Stage::Saved;
+                        self.last = Instant::now();
+                        text("Pairing with saved Wi-Fi.")
+                    }
+                    _ => Err((400, "Save Wi-Fi and location first.")),
+                }
             }
             ("GET", "/theme") => text(if self.prefs.dark { "dark" } else { "light" }),
             ("GET", "/battery") => self.battery(),
@@ -237,6 +258,7 @@ impl Session<'_> {
                 }
                 let candidate = self.stage.candidate(&r).ok_or(invalid)?;
                 self.prefs.save(candidate).map_err(|_| storage)?;
+                self.pair = !PROJECT.is_empty() && r.field("pair").as_deref() == Some("1");
                 self.stage = Stage::Saved;
                 self.last = Instant::now();
                 text("Settings saved.")

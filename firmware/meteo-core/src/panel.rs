@@ -32,8 +32,18 @@ impl<S: SpiDevice, O: OutputPin, I: InputPin> Panel<S, O, I> {
     }
 
     pub fn refresh(&mut self, frame: &Frame) -> Result<(), Error> {
+        self.refresh_with_idle(frame, |_| {})
+    }
+
+    /// The radio must be idle before entering light sleep. The device may
+    /// sleep once during the long refresh, then BUSY is always checked again.
+    pub fn refresh_with_idle(
+        &mut self,
+        frame: &Frame,
+        idle: impl FnOnce(Duration),
+    ) -> Result<(), Error> {
         let start = Instant::now();
-        self.update(frame, || start.elapsed(), std::thread::sleep)
+        self.update(frame, || start.elapsed(), std::thread::sleep, idle)
     }
 
     fn update(
@@ -41,12 +51,21 @@ impl<S: SpiDevice, O: OutputPin, I: InputPin> Panel<S, O, I> {
         frame: &Frame,
         now: impl Fn() -> Duration,
         delay: impl Fn(Duration),
+        idle: impl FnOnce(Duration),
     ) -> Result<(), Error> {
-        let wait = |pin: &mut I, cmd| {
+        let mut idle = Some(idle);
+        let mut wait = |pin: &mut I, cmd| {
             let deadline = now() + Duration::from_secs(if cmd == 0x12 { 60 } else { 5 });
             while !pin.is_high().map_err(|_| Error::Pin)? {
-                if now() >= deadline {
+                let remaining = deadline.saturating_sub(now());
+                if remaining.is_zero() {
                     return Err(Error::Timeout(cmd));
+                }
+                if cmd == 0x12
+                    && let Some(sleep) = idle.take()
+                {
+                    sleep(remaining);
+                    continue;
                 }
                 // Below a 10 ms FreeRTOS tick ESP-IDF spins and starves the idle task.
                 delay(Duration::from_millis(20));
@@ -166,6 +185,7 @@ mod tests {
             &f,
             || Duration::ZERO,
             |d| delays.borrow_mut().push(d.as_millis()),
+            |_| panic!("panel already ready"),
         )
         .unwrap();
         assert_eq!(delays.take(), [20, 40]);
@@ -212,6 +232,7 @@ mod tests {
                     assert!(d >= Duration::from_millis(10));
                     time.set(time.get() + d)
                 },
+                |_| {},
             );
             assert_eq!(result, Err(Error::Timeout(cmd)));
             assert_eq!(time.get().as_millis(), ms + 60);
@@ -224,9 +245,36 @@ mod tests {
         let mut p = panel(4);
         p.spi.fail_at = Some(16);
         assert_eq!(
-            p.update(&Frame::allocate().unwrap(), || Duration::ZERO, |_| {}),
+            p.update(
+                &Frame::allocate().unwrap(),
+                || Duration::ZERO,
+                |_| {},
+                |_| {}
+            ),
             Err(Error::Spi)
         );
         assert_eq!(p.spi.writes.last(), Some(&(false, vec![0x10])));
+    }
+
+    #[test]
+    fn early_wake_polls_until_original_deadline() {
+        for slept in [0, 22, 60] {
+            let time = Cell::new(Duration::ZERO);
+            let calls = Cell::new(0);
+            let mut p = panel(2);
+            let result = p.update(
+                &Frame::allocate().unwrap(),
+                || time.get(),
+                |d| time.set(time.get() + d),
+                |remaining| {
+                    assert_eq!(remaining, Duration::from_secs(60));
+                    calls.set(calls.get() + 1);
+                    time.set(time.get() + Duration::from_secs(slept));
+                },
+            );
+            assert_eq!(result, Err(Error::Timeout(0x12)));
+            assert_eq!(time.get().as_millis(), 60060);
+            assert_eq!(calls.get(), 1);
+        }
     }
 }

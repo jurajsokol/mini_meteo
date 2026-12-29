@@ -365,6 +365,25 @@ impl Frame {
     }
 }
 
+impl Frame {
+    pub fn render_pairing(&mut self, code: Option<&str>, message: &str) {
+        let _ = self.clear(White);
+        let mut c = Canvas {
+            frame: self,
+            ink: Black,
+            paper: White,
+        };
+        c.text(8, 12, 2, "Mini Meteo", Black);
+        c.rect(8, 36, 184, 1, Black);
+        c.text(8, 56, 1, message, Black);
+        if let Some(code) = code {
+            c.text(8, 88, 3, code, Black);
+            c.text(8, 140, 1, "Enter in the Mini Meteo app", Black);
+            c.text(8, 160, 1, "Code expires in 5 minutes", Black);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

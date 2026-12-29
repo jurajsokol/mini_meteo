@@ -1,6 +1,6 @@
 # Mini Meteo Rust migration
 
-Stage 5 adds phone setup and Open-Meteo forecasts on the ESP32-S3. PlatformIO remains the reference
+Stage 6 adds optional Supabase sync to the ESP32-S3 weather station. PlatformIO remains the reference
 build and rollback path. Keep the Flutter and Supabase contracts unchanged.
 See the [firmware guide](../docs/rust-firmware.md) for implementation details.
 
@@ -27,6 +27,49 @@ cargo clippy --locked -p meteo-core --all-targets -- -D warnings
 
 Keep the `xtensa-esp32s3-espidf` target specific to device builds.
 
+## Stage 6 cloud sync
+
+The device build reads only `SUPABASE_URL` from the ignored
+`local/cloud.json`. A missing file or empty URL leaves sync unavailable.
+Keep configured binaries private. A station already paired to that project
+resumes sync automatically. The firmware accepts the original NVS
+`mini-meteo/cloud-token` string only when its project URL matches exactly.
+
+To pair, open phone setup as described below. Select **Pair with saved
+Wi-Fi**, or choose pairing while saving a new location. Enter the ten
+characters shown on the panel in the Mini Meteo app within five minutes.
+The station polls for registration every six seconds and saves the new
+token only after confirmation. Turning sync off removes the local token.
+The phone page never receives the token or pairing code.
+
+A paired station connects every 15 minutes. A forecast refresh still runs
+once per hour. The device requires a valid UTC clock for timestamps and
+certificate checks. It submits readings over HTTPS with redirects disabled.
+Up to 12 samples survive timer wakes in a checksummed RTC record. The
+oldest is evicted on overflow. A failed request or partial acknowledgement
+keeps the batch for retry. A complete `received` count clears it even when
+the server ignored duplicates. Resetting the board clears unsent samples.
+
+### Stage 6 checks
+
+Host tests cover credential binding, pairing responses, timestamp checks,
+missing values, queue overflow, corruption, partial replies and recovery.
+A synthetic 12-row Rust batch passed the TypeScript upload handler with
+mocked database calls, including two duplicate measurements. A loopback
+test exercised the phone routes with simulated hardware and storage.
+
+### Stage 6 board checks
+
+The partition table, OTA selection and installed Stage 5 application were
+verified before writing only app0 at 0x10000. The 1,557,712-byte image
+passed flash verification. Supabase acknowledged a batch on cold boot with
+fresh weather and another on a timer wake with a 15-minute-old forecast.
+Both cycles used the existing pairing, stopped Wi-Fi, refreshed the panel
+and reported a successful rail hold. The timer wake reported 32.812 seconds
+awake and scheduled 867.187 seconds asleep. Minimum free main task stack
+across the two observations was 12,376 bytes. New pairing, disabling sync
+and outage recovery were tested with synthetic inputs only.
+
 ## Stage 5 settings and weather
 
 Build the standard 15-minute firmware from the repository root with
@@ -44,8 +87,7 @@ Wi-Fi testing and town search leave the old settings in place until Save.
 Theme and battery calibration take effect independently. Rust uses the
 original `mini-meteo` namespace, 120-byte `config-v1` blob, `dark` byte and
 `full-v` float blob. NVS recovery by erasing the partition is disabled.
-Cloud sync and pairing remain unavailable until Stage 6. The stored cloud
-credential is untouched.
+Wi-Fi and location changes leave the cloud credential untouched.
 
 The station samples battery and indoor conditions before starting Wi-Fi.
 A configured station requests one day of weather on cold start and every

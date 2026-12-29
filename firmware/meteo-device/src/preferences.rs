@@ -1,4 +1,4 @@
-use crate::Result;
+use crate::{cloud::PROJECT, Result};
 use esp_idf_svc::{
     handle::RawHandle,
     nvs::{EspDefaultNvs, EspDefaultNvsPartition},
@@ -6,6 +6,7 @@ use esp_idf_svc::{
 };
 use meteo_core::{
     battery::{valid_full_reference, DEFAULT_FULL_VOLTS},
+    cloud::Token,
     settings::Settings,
 };
 use std::ffi::CStr;
@@ -15,6 +16,7 @@ pub struct Preferences {
     pub full_volts: f32,
     pub config: Option<Settings>,
     pub dark: bool,
+    pub token: Option<Token>,
 }
 
 impl Preferences {
@@ -38,7 +40,9 @@ impl Preferences {
             .and_then(|n| n.get_blob("config-v1", &mut record).ok().flatten())
             .and_then(Settings::decode);
         let dark = nvs.as_ref().and_then(|n| n.get_u8("dark").ok().flatten()) == Some(1);
+        let token = nvs.as_ref().and_then(read_token);
         Self {
+            token,
             partition,
             full_volts,
             config,
@@ -85,4 +89,48 @@ impl Preferences {
         self.full_volts = full;
         Ok(())
     }
+
+    pub fn disable(&mut self) -> Result<()> {
+        self.writer()?.remove("cloud-token")?;
+        self.token = None;
+        Ok(())
+    }
+
+    pub fn pair(&mut self, token: Token) -> Result<()> {
+        let nvs = self.writer()?;
+        let value = std::ffi::CString::new(token.credential(PROJECT))?;
+        // SAFETY: nvs and both C strings remain live through the synchronous update.
+        // Avoid erasing a working credential before the replacement is stored.
+        unsafe {
+            sys::esp!(sys::nvs_set_str(
+                nvs.handle(),
+                c"cloud-token".as_ptr(),
+                value.as_ptr()
+            ))?;
+            sys::esp!(sys::nvs_commit(nvs.handle()))?;
+        }
+        self.token = Some(token);
+        Ok(())
+    }
+}
+
+fn read_token(nvs: &EspDefaultNvs) -> Option<Token> {
+    let mut buffer = [0u8; 192];
+    let mut len = buffer.len();
+    // SAFETY: len describes the writable buffer. Validate the returned bytes before
+    // treating an Arduino string as UTF-8, even if NVS contents are damaged.
+    unsafe {
+        sys::esp!(sys::nvs_get_str(
+            nvs.handle(),
+            c"cloud-token".as_ptr(),
+            buffer.as_mut_ptr().cast(),
+            &mut len
+        ))
+        .ok()?;
+    }
+    let saved = CStr::from_bytes_with_nul(buffer.get(..len)?)
+        .ok()?
+        .to_str()
+        .ok()?;
+    Token::load(PROJECT, saved)
 }

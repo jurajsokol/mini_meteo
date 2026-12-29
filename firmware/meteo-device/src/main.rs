@@ -1,5 +1,7 @@
+mod cloud;
 mod network;
 mod portal;
+mod power;
 mod preferences;
 mod sensors;
 
@@ -15,7 +17,6 @@ use esp_idf_svc::{
     sys,
 };
 use meteo_core::{
-    battery::estimate_battery_percent,
     display::{Dashboard, Frame, FRAME_BYTES},
     panel::Panel,
     station,
@@ -30,6 +31,13 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[link_section = ".rtc.data"]
 static PRESSURE: AtomicU32 = AtomicU32::new(0);
+
+// USB Serial/JTAG can disappear during light sleep. Report elapsed time
+// on the next timer wake without delaying startup for USB enumeration.
+#[link_section = ".rtc.data"]
+static LAST_CYCLE_MS: AtomicU32 = AtomicU32::new(0);
+#[link_section = ".rtc.data"]
+static LAST_IDLE_MS: AtomicU32 = AtomicU32::new(0);
 
 fn period(_timer: bool) -> Duration {
     #[cfg(feature = "short-wakes")]
@@ -55,14 +63,10 @@ fn main() {
     let timer = matches!(wake, WakeupReason::Timer);
     let interval = period(timer);
     let previous = station::previous_pressure(timer, PRESSURE.swap(0, Relaxed));
-    if timer {
-        sleep(Duration::from_secs(2));
-    } // USB Serial/JTAG enumeration
-    println!("stage5 wake={wake:?}");
+    println!("stage6 wake={wake:?}");
     if let Err(e) = cycle(previous, timer) {
-        println!("stage5 cycle error {e}");
+        println!("stage6 cycle error {e}");
     }
-    sleep(Duration::from_millis(100)); // Drain USB logs before the final timing check.
     enter_sleep(interval);
 }
 
@@ -85,6 +89,7 @@ fn cycle(previous: Option<f32>, timer: bool) -> Result<()> {
         }
     }
     let mut rail = PinDriver::output(p.pins.gpio47)?;
+    let mut idle = Duration::ZERO;
     let update = (|| -> Result<()> {
         rail.set_high()?;
         // SAFETY: We own GPIO47 and have set its output before releasing the sleep hold.
@@ -92,21 +97,23 @@ fn cycle(previous: Option<f32>, timer: bool) -> Result<()> {
             sys::esp!(sys::gpio_hold_dis(sys::gpio_num_t_GPIO_NUM_47))?;
             sys::gpio_deep_sleep_hold_dis();
         }
-        sleep(Duration::from_millis(500));
+        // Load settings during the existing rail stabilization interval.
+        let powered = std::time::Instant::now();
         let mut settings = preferences::Preferences::load();
+        sleep(Duration::from_millis(500).saturating_sub(powered.elapsed()));
         let voltage = sensors::voltage(p.adc1, p.pins.gpio9)
-            .inspect_err(|e| println!("stage5 battery error {e}"))
+            .inspect_err(|e| println!("stage6 battery error {e}"))
             .ok();
         let indoor = (|| {
             let bus = I2cDriver::new(p.i2c0, p.pins.gpio42, p.pins.gpio2, &Default::default())?;
             sensors::indoor(bus)
         })()
-        .inspect_err(|e| println!("stage5 sensor error {e}"))
+        .inspect_err(|e| println!("stage6 sensor error {e}"))
         .ok();
         let change_hpa = indoor.and_then(|data| data.pressure_change_hpa(previous));
         if let Some(data) = indoor {
             PRESSURE.store(data.pressure_hpa().to_bits(), Relaxed);
-            println!("stage5 indoor sample ready");
+            println!("stage6 indoor sample ready");
         }
         let mut frame = Frame::allocate()?;
         // Match SPI.begin() defaults in the original driver: mode 0, MSB first, 1 MHz.
@@ -125,37 +132,49 @@ fn cycle(previous: Option<f32>, timer: bool) -> Result<()> {
             reset: PinDriver::output(p.pins.gpio45)?,
             busy: PinDriver::input(p.pins.gpio38, Pull::Floating)?,
         };
+        let mut data = Dashboard {
+            voltage,
+            indoor,
+            change_hpa,
+            ..Default::default()
+        };
         let cache = network::update(
             p.modem,
             &mut settings,
             timer,
             requested,
-            voltage,
-            |ssid, password, host| {
-                frame.render_setup(ssid, password, host);
+            &mut data,
+            |screen| {
+                match screen {
+                    network::Screen::Setup(ssid, password, host) => {
+                        frame.render_setup(ssid, password, host)
+                    }
+                    network::Screen::Pair(code, message) => frame.render_pairing(code, message),
+                }
                 panel
                     .refresh(&frame)
                     .map_err(|e| format!("setup panel {e:?}").into())
             },
         );
-        let percent = voltage
-            .and_then(|v| estimate_battery_percent(v, settings.full_volts))
-            .map(f32::round);
-        frame.render(&Dashboard {
-            location: settings.config.as_ref().map_or("", |s| s.location()),
-            dark: settings.dark,
-            voltage,
-            percent,
-            indoor,
-            change_hpa,
-            forecast: cache.forecast(),
-        });
+        data.location = settings.config.as_ref().map_or("", |s| s.location());
+        data.forecast = cache.forecast();
+        frame.render(&data);
 
-        println!("stage5 refresh start dark={}", settings.dark);
+        if timer {
+            println!(
+                "previous cycle_ms={} panel_idle_ms={}",
+                LAST_CYCLE_MS.load(Relaxed),
+                LAST_IDLE_MS.load(Relaxed)
+            );
+        }
+        println!("refresh_start_ms={}", elapsed().as_millis());
         let start = std::time::Instant::now();
-        panel.refresh(&frame).map_err(|e| format!("panel {e:?}"))?;
+        panel
+            .refresh_with_idle(&frame, |remaining| idle = power::panel_idle(remaining))
+            .map_err(|e| format!("panel {e:?}"))?;
+        println!("panel_idle_ms={}", idle.as_millis());
         println!(
-            "stage5 refresh complete in {} ms",
+            "stage6 refresh complete in {} ms",
             start.elapsed().as_millis()
         );
         Ok(())
@@ -163,13 +182,21 @@ fn cycle(previous: Option<f32>, timer: bool) -> Result<()> {
 
     // Drop both buses before releasing the signal pins, even after a timeout.
     let shutdown = power_off(&mut rail);
-    if let Err(e) = update {
-        println!("stage5 update error {e}");
+    if let Err(e) = &update {
+        println!("stage6 update error {e}");
     }
     shutdown?;
+    LAST_IDLE_MS.store(
+        if update.is_ok() {
+            idle.as_millis() as u32
+        } else {
+            0
+        },
+        Relaxed,
+    );
     // SAFETY: FreeRTOS accepts NULL for the current task. ESP-IDF returns bytes.
     let stack_min = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
-    println!("stage5 rail off, GPIO47 held, min_free_stack_bytes={stack_min}");
+    println!("stage6 rail off, GPIO47 held, min_free_stack_bytes={stack_min}");
 
     Ok(())
 }
@@ -200,12 +227,17 @@ fn power_off(rail: &mut PinDriver<'_, Output>) -> Result<()> {
     Ok(())
 }
 
-fn enter_sleep(interval: Duration) -> ! {
+fn elapsed() -> Duration {
     // SAFETY: ESP-IDF has initialized its monotonic timer. No pointers are passed.
-    let awake = Duration::from_micros(unsafe { sys::esp_timer_get_time() } as u64);
+    Duration::from_micros(unsafe { sys::esp_timer_get_time() } as u64)
+}
+
+fn enter_sleep(interval: Duration) -> ! {
+    let awake = elapsed();
+    LAST_CYCLE_MS.store(awake.as_millis() as u32, Relaxed);
     let delay = station::sleep_time(interval, awake);
     println!(
-        "stage5 awake_ms={} sleep_ms={}",
+        "stage6 awake_ms={} sleep_ms={}",
         awake.as_millis(),
         delay.as_millis()
     );
@@ -214,7 +246,7 @@ fn enter_sleep(interval: Duration) -> ! {
         if sys::esp_sleep_enable_timer_wakeup(delay.as_micros() as u64) == sys::ESP_OK {
             sys::esp_deep_sleep_start();
         }
-        println!("stage5 timer error, restarting in 60s");
+        println!("stage6 timer error, restarting in 60s");
         sleep(Duration::from_secs(60));
         sys::esp_restart();
     }
