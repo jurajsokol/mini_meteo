@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PAGE: &str = include_str!("../../../src/phone_setup_page.h");
+const PAGE: &str = include_str!("phone_setup.html");
 
 pub fn run(
     wifi: &mut EspWifi<'_>,
@@ -174,12 +174,7 @@ impl Session<'_> {
                 if !self.stage.finished() {
                     self.last = Instant::now()
                 }
-                let html = PAGE
-                    .split_once("R\"HTML(")
-                    .and_then(|(_, s)| s.split_once(")HTML\""))
-                    .ok_or((500, "Page unavailable."))?
-                    .0;
-                Ok((200, "text/html", html.into()))
+                Ok((200, "text/html", PAGE.into()))
             }
             ("GET", "/state") => text(self.stage.name()),
             ("GET", "/cloud") => {

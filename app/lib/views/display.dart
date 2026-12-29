@@ -133,7 +133,7 @@ class DisplayPainter extends CustomPainter {
       return;
     }
     final day = sample.isDay;
-    // Index order follows WeatherIcons::Icon in src/weather_icons.h.
+    // Index order follows the image order in firmware/meteo-core/assets/icons.bin.
     final icon = switch (sample.weatherCode) {
       0 || 1 => day == false ? 1 : 0,
       2 => day == false ? 3 : 2,

@@ -33,10 +33,11 @@ both builds and the publishable key into Flutter only. Keep administrative keys
 out of this file. Wi-Fi credentials and the station token live on the ESP32.
 Protect physical access to the board. The app stores its refresh token in platform secure storage when available.
 
-Build from the repository root with PlatformIO and Flutter.
+From the repository root, build the [station firmware](../firmware/README.md#build-and-flash-preparation)
+and run Flutter. Flash the firmware separately before pairing.
 
 ```sh
-pio run -e microespink -t upload
+bash scripts/build-esp32.sh
 cd app
 # For Android, replace linux with the connected device ID.
 flutter run -d linux --dart-define-from-file=../local/cloud.json

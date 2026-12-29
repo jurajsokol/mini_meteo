@@ -1,11 +1,12 @@
-# Mini Meteo Rust migration
+# Mini Meteo firmware
 
-Stage 6 adds optional Supabase sync to the ESP32-S3 weather station. PlatformIO remains the reference
-build and rollback path. Keep the Flutter and Supabase contracts unchanged.
-See the [firmware guide](../docs/rust-firmware.md) for implementation details.
+The ESP32-S3 station runs Rust with ESP-IDF. The portable logic lives in
+`meteo-core` and the hardware integration in `meteo-device`. See the
+[firmware guide](../docs/rust-firmware.md) for design details.
 
-Work in small changes. For each stage, compare with the C++ behavior, test
-failure paths and record host and board results separately before advancing.
+The previous PlatformIO firmware is available at Git revision `4c9c5b4`.
+The migration record below distinguishes host tests from hardware checks.
+The Stage 7 power comparison and rollback checks remain open.
 
 | Stage | Completion check |
 | --- | --- |
@@ -26,6 +27,35 @@ cargo clippy --locked -p meteo-core --all-targets -- -D warnings
 ```
 
 Keep the `xtensa-esp32s3-espidf` target specific to device builds.
+
+## Build and flash preparation
+
+Run `bash scripts/build-esp32.sh` from the repository root on Linux. It uses
+the local ESP toolchain under `~/.cache/mini-meteo` when present. On another
+machine install Rust with espup (ESP32-S3), source its export script and
+install ldproxy. Keep the build cache on a path without spaces. The script
+stages the custom partition CSV under that cache because the IDF CMake
+project is generated outside this checkout.
+
+- Xtensa Rust 1.100.0.0 (rustc 1.100.0-nightly, 860c29730), ldproxy 0.3.5,
+  ESP-IDF v5.5.5, esp-idf-svc 0.54.2. Use the lockfile. libc 0.2.192
+  dropped the ESP-IDF flock declaration checked by esp-idf-sys 0.39.0.
+- The release ELF is in
+  `~/.cache/mini-meteo/target/xtensa-esp32s3-espidf/release/meteo-device`.
+  Building does not flash the device. Before writing an application, back up
+  flash, compare the actual partition table with the generated table and
+  check which OTA slot boots. Keep backups private because they contain NVS.
+
+To create an application-only image with esptool 5.4.0, use the following after
+building. These commands do not access the board.
+
+```sh
+release="$HOME/.cache/mini-meteo/target/xtensa-esp32s3-espidf/release"
+esptool --chip esp32s3 elf2image --flash-size 8MB --flash-freq 80m \
+    --flash-mode dio --elf-sha256-offset 0xb0 \
+    -o "$release/meteo-device.bin" "$release/meteo-device"
+esptool --chip esp32s3 image-info "$release/meteo-device.bin"
+```
 
 ## Stage 6 cloud sync
 
@@ -79,8 +109,8 @@ Build the standard 15-minute firmware from the repository root with
 On a cold start, press FLASH during the first three seconds after reset
 to enter setup. An unconfigured station enters setup automatically on a
 cold start. Join the one-client WPA2 hotspot and open the address shown on
-the panel. Its password changes each session. The page uses the Arduino
-HTML and API, listens on the hotspot address and closes after five minutes
+the panel. Its password changes each session. The page uses [embedded HTML](meteo-device/src/phone_setup.html)
+and the original setup API, listens on the hotspot address and closes after five minutes
 of inactivity or 2.5 seconds after save or cancel.
 
 Wi-Fi testing and town search leave the old settings in place until Save.
@@ -125,9 +155,10 @@ provisioning, an hourly retry and a real outage still need board checks.
 
 The renderer packs four pixels per byte in native orientation. One heap
 allocation holds the 10,000-byte frame. Run `python3 scripts/display_assets.py`
-from the repository root after changing icons or the Adafruit GFX font.
-It needs the PlatformIO libraries and regenerates Rust and Flutter assets.
-Normal Rust builds consume the checked-in assets.
+from the repository root to sync Flutter after changing the checked-in
+assets in `meteo-core/assets/`. Rust embeds them directly. The font has
+256 five-byte glyphs. The icon file contains 16 consecutive 196-byte
+images in the order used by the dashboard.
 
 The GDEM0154F51H driver uses SPI2 at 1 MHz, mode 0, MSB first. SCK, MOSI,
 CS, D/C, BUSY and RESET are GPIO 12, 11, 10, 48, 38 and 45 respectively.
@@ -158,21 +189,6 @@ cycle. The user confirmed the offline dashboard matched the original.
 
 ## Stage 2 board probe (historical)
 
-Run `bash scripts/build-esp32.sh` from the repository root on Linux. It uses
-the local ESP toolchain under `~/.cache/mini-meteo` when present. On another
-machine install Rust with espup (ESP32-S3), source its export script and
-install ldproxy. Keep the build cache on a path without spaces. The script
-stages the custom partition CSV under that cache because the IDF CMake
-project is generated outside this checkout.
-
-- Xtensa Rust 1.100.0.0 (rustc 1.100.0-nightly, 860c29730), ldproxy 0.3.5,
-  ESP-IDF v5.5.5, esp-idf-svc 0.54.2. Use the lockfile. libc 0.2.192
-  dropped the ESP-IDF flock declaration checked by esp-idf-sys 0.39.0.
-- The release ELF is in
-  `~/.cache/mini-meteo/target/xtensa-esp32s3-espidf/release/meteo-device`.
-  Building does not flash the device. Before writing an application, back up
-  flash, compare the actual partition table with the generated table and
-  check which OTA slot boots. Keep backups private because they contain NVS.
 - The probe reads the existing Arduino `mini-meteo/config-v1` record with
   NVS reinitialization disabled and a read-only namespace. It requires a
   configured station. It keeps GPIO47 low and performs no sampling, panel
@@ -182,17 +198,6 @@ project is generated outside this checkout.
   `https://example.com/`, Wi-Fi stopped and network pass. After a reset,
   two 20-second sleeps should yield timer wakes 1 and 2. Subsequent probe
   sleeps last 900 seconds, excluding awake time. Reset to repeat the test.
-
-To reproduce the app-only image with esptool 5.4.0, use the following after
-building. These commands do not access the board.
-
-```sh
-release="$HOME/.cache/mini-meteo/target/xtensa-esp32s3-espidf/release"
-esptool --chip esp32s3 elf2image --flash-size 8MB --flash-freq 80m \
-    --flash-mode dio --elf-sha256-offset 0xb0 \
-    -o "$release/stage2.bin" "$release/meteo-device"
-esptool --chip esp32s3 image-info "$release/stage2.bin"
-```
 
 On the test board, the 8 MiB flash backup matched the PlatformIO partition
 table and application at 0x10000. Only app0 was written. The Rust image

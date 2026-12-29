@@ -5,7 +5,7 @@ description: Implement or verify Mini Meteo Rust power management, Wi-Fi provisi
 
 # Mini Meteo Wake Cycle
 
-Trace the relevant path through src/main.cpp, src/outdoor_weather.cpp and src/cloud.cpp or their original_c++_version equivalents. For a compatibility port use the following baseline. Apply deliberate changes requested by the user and test the affected transitions.
+Trace the relevant path through firmware/meteo-device/src/main.rs and firmware/meteo-core/src/station.rs. Compare with the original firmware using `git show 4c9c5b4:src/main.cpp` and the corresponding outdoor_weather.cpp and cloud.cpp files. For a compatibility port use the following baseline. Apply deliberate changes requested by the user and test the affected transitions.
 
 ## Wake and shutdown
 

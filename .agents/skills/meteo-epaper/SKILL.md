@@ -5,7 +5,7 @@ description: Port, debug or test the Mini Meteo GDEM0154F51H e-paper driver, pac
 
 # Mini Meteo E-Paper
 
-Use lib/laskakit_epaper/src/ in the project or read files from original_c++_version with git show. Compare laskakit_GDEM0154F51H.hpp for panel bytes, epdbus.hpp for signal timing and gfx.hpp for rotation. Check src/main.cpp for the actual caller settings.
+Start with firmware/meteo-core/src/panel.rs. Read the original driver with `git show 4c9c5b4:lib/laskakit_epaper/src/<filename>`. Compare laskakit_GDEM0154F51H.hpp for panel bytes, epdbus.hpp for signal timing and gfx.hpp for rotation. Check `git show 4c9c5b4:src/main.cpp` for the actual caller settings.
 
 ## Separate rendering from transfers
 

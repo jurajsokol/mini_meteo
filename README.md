@@ -18,17 +18,21 @@ The dashboard stays visible while the ESP32 sleeps.
 - **Battery** — single-cell LiPo. The board measures its voltage through the
   built-in divider on GPIO9.
 
-## Build and upload
+## Build the firmware
 
-Build and upload with PlatformIO from the repository root.
+Install the [ESP32-S3 Rust toolchain](https://docs.espressif.com/projects/rust/book/getting-started/toolchain.html)
+with espup, source its export script and install ldproxy. From the repository
+root on Linux, run
 
 ```sh
-pio run -e microespink
-pio run -e microespink -t upload
+bash scripts/build-esp32.sh
 ```
 
-PlatformIO detects the port automatically. To override it, set `upload_port`
-and `monitor_port` in the `[env:microespink]` section of `local/ports.ini`.
+This builds the release ELF without flashing the board. See the
+[firmware guide](firmware/README.md#build-and-flash-preparation) for the output
+path and image conversion. Before flashing, back up flash privately and
+verify the board's partition table and active application slot.
+
 If the port disappears during sleep, connect USB, hold **FLASH**, press and
 release **RESET**, then release **FLASH** and retry the upload.
 [LaskaKit board documentation](https://github.com/LaskaKit/microESPink)
@@ -116,24 +120,19 @@ charging or measure remaining capacity directly.
   [DS2786 reference curve](https://www.analog.com/media/en/technical-documentation/data-sheets/ds2786.pdf)
 - After each refresh, the ESP32 switches off the peripheral rail and enters
   timer-driven deep sleep. Press **RESET** to take a fresh reading immediately.
-  Change `UPDATE_INTERVAL_MINUTES` in [`src/main.cpp`](src/main.cpp) to adjust
-  the refresh interval.
 
-Run `pio device monitor -e microespink` while the board is awake to see sensor
-readings and battery voltage at 115200 baud. USB serial disconnects during
-deep sleep.
+The [station scheduler](firmware/meteo-core/src/station.rs) defines the
+refresh period. Monitor USB Serial/JTAG at 115200 baud while the board is
+awake. USB serial disconnects during deep sleep.
 
 ## E-paper driver
 
-The firmware uses a local copy of the LaskaKit e-paper library by Patrik Novak
-in `lib/laskakit_epaper/`. The local changes add BUSY timeouts, make
-`GDEM0154F51H::fullUpdate()` report success or failure, and remove the unused
-QRCode helper and dependency. The firmware polls BUSY during refresh so USB
-serial stays connected and can report a timeout.
-[LaskaKit upstream source](https://github.com/LaskaKit/laskakit_epaper/tree/develop/src)
+The [Rust panel driver](firmware/meteo-core/src/panel.rs) uses the
+[LaskaKit driver by Patrik Novak](https://github.com/LaskaKit/laskakit_epaper/tree/develop/src)
+as a reference for the GDEM0154F51H refresh sequence.
 
 ## License
 
 The [MIT License](LICENSE) covers Mini Meteo's original firmware and
-documentation. See the [e-paper driver notes](#e-paper-driver) for attribution
-and redistribution details for the bundled LaskaKit library.
+documentation. The display font uses the
+[Adafruit GFX license](firmware/meteo-core/assets/Adafruit-GFX-LICENSE.txt).

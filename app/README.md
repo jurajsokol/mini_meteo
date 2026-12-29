@@ -30,7 +30,7 @@ up the backend and the ignored `local/cloud.json` at the repository root.
 ## Debug in VS Code
 
 1. Open the `app` folder with **File → Open Folder** or run `code app` from
-   the repository root. The root workspace is for PlatformIO.
+   the repository root.
 2. Install the Flutter extension and run `flutter pub get` in the integrated terminal.
 3. In **Run and Debug**, select **Mini Meteo · Linux**. For Android, start an
    emulator or connect a phone with USB debugging enabled, run **Flutter: Select Device**

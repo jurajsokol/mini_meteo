@@ -18,7 +18,7 @@ Before porting the dashboard, prove that one build can boot on the microESPink, 
 
 ## Keep the wake cycle explicit
 
-Keep the Rust Cargo workspace in [firmware/](../firmware/) alongside app/. Place Rust sources in `firmware/meteo-core/src/` and `firmware/meteo-device/src/`. Reserve the repository root’s `src/` for PlatformIO C++. Keep ESP dependencies out of the host-testable package.
+Keep the Rust Cargo workspace in [firmware/](../firmware/) alongside app/. Place Rust sources in `firmware/meteo-core/src/` and `firmware/meteo-device/src/`. Keep ESP dependencies out of the host-testable package.
 
 | Proposed package | Responsibilities |
 | --- | --- |
@@ -37,24 +37,24 @@ Use [Result and the question-mark operator](https://doc.rust-lang.org/book/ch09-
 
 ## Model the data explicitly
 
-- Replace the NaN defaults in [cloud.h](../src/cloud.h) with validated values. Use `Result<IndoorReading, SensorError>` for acquisition and `Option<f32>` for a pressure change with no prior sample. Reject non-finite sensor values before computing derived readings. Preserve the existing JSON representation of missing values.
+- Use validated values for [cloud samples](../firmware/meteo-core/src/cloud.rs). Use `Result<IndoorReading, SensorError>` for acquisition and `Option<f32>` for a pressure change with no prior sample. Reject non-finite sensor values before computing derived readings. Preserve the existing JSON representation of missing values.
 - Use `Duration` for intervals and timeouts. Use unit-bearing fields such as `pressure_hpa` and `battery_mv`. Introduce a newtype when it prevents a real mix-up or enforces a range.
 - Prefer small error enums where callers act differently, such as a timeout versus an SPI transfer failure. Avoid `unwrap()` and `expect()` on inputs, peripherals, settings and network responses.
 - Keep application logic safe. Isolate required ESP-IDF FFI in narrow wrappers. Document every unsafe block with a safety comment covering relevant ownership, lifetime and initialization assumptions. Avoid [references to mutable statics](https://doc.rust-lang.org/edition-guide/rust-2024/static-mut-references.html).
 
 ## Preserve hardware and storage behavior
 
-**Display.** Implement [DrawTarget](https://docs.rs/embedded-graphics/latest/embedded_graphics/draw_target/trait.DrawTarget.html) on the framebuffer. Clip signed coordinates before converting to indices. Keep physical refresh explicit. Give the 10,000-byte buffer one allocation outside the small task stack and check stack headroom on hardware. Use [SpiDevice](https://docs.rs/embedded-hal/latest/embedded_hal/spi/index.html) with separate command and data writes as in [epdbus.hpp](../lib/laskakit_epaper/src/epdbus.hpp). Set D/C before each transaction. Verify reset timing, BUSY polarity and power-off commands against the [panel driver](../lib/laskakit_epaper/src/laskakit_GDEM0154F51H.hpp).
+**Display.** Implement [DrawTarget](https://docs.rs/embedded-graphics/latest/embedded_graphics/draw_target/trait.DrawTarget.html) on the framebuffer. Clip signed coordinates before converting to indices. Keep physical refresh explicit. Give the 10,000-byte buffer one allocation outside the small task stack and check stack headroom on hardware. Use [SpiDevice](https://docs.rs/embedded-hal/latest/embedded_hal/spi/index.html) with separate command and data writes. Set D/C before each transaction. Verify reset timing, BUSY polarity and power-off commands against the [panel driver](../firmware/meteo-core/src/panel.rs).
 
-**Settings.** The [setup code](../src/outdoor_weather.cpp) stores a C++ struct as bytes under `mini-meteo/config-v1`. Verify actual size, offsets, padding and string termination with a synthetic C++ fixture. Decode fields explicitly. Keep the old key intact if introducing a versioned format. Confirm the partition layout before flashing. Preserve the URL binding on the cloud token and certificate verification.
+**Settings.** The [settings codec](../firmware/meteo-core/src/settings.rs) preserves the C++ layout under `mini-meteo/config-v1`. Verify actual size, offsets, padding and string termination with a synthetic C++ fixture. Decode fields explicitly. Keep the old key intact if introducing a versioned format. Confirm the partition layout before flashing. Preserve the URL binding on the cloud token and certificate verification.
 
-**Retained state.** Store only bounded, validated data in RTC memory. Never retain heap pointers across deep sleep. Reset invalid state on a cold boot. Preserve the hourly forecast schedule and [12-sample queue](../src/cloud.cpp). Drop the oldest item on overflow and clear an uploaded batch only when the server acknowledges the full count.
+**Retained state.** Store only bounded, validated data in RTC memory. Never retain heap pointers across deep sleep. Reset invalid state on a cold boot. Preserve the hourly forecast schedule and [12-sample queue](../firmware/meteo-core/src/cloud.rs). Drop the oldest item on overflow and clear an uploaded batch only when the server acknowledges the full count.
 
 ## Verification before switching firmware
 
 | Host tests | Board tests |
 | --- | --- |
-| Port [battery tests](../test/battery.cpp) including invalid values and monotonicity | Compare battery readings before radio startup |
+| Run [battery tests](../firmware/meteo-core/src/battery.rs) including invalid values and monotonicity | Compare battery readings before radio startup |
 | Pack black, white, red, yellow into one byte and expect `0x1e`. Test clipping, row boundaries and both themes | Check real colours, orientation, fonts and recovery after BUSY timeout |
 | Test settings fixture, payload compatibility, queue overflow and partial acknowledgements | Test pairing, Wi-Fi loss, reconnection and queued upload |
 | Test missing pressure history, forecast expiry and overlong cycles | Check cold boot, timer wake, setup button and rail shutdown |

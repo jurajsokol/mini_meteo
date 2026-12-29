@@ -308,7 +308,7 @@ impl Canvas<'_> {
         self.text(114, 187, 1, "Open-Meteo", self.ink);
     }
     fn condition(&mut self, code: i16, day: Option<bool>) {
-        // Indices follow WeatherIcons::Icon in src/weather_icons.h.
+        // Indices follow the image order in firmware/meteo-core/assets/icons.bin.
         let icon = match code {
             0 | 1 => usize::from(day == Some(false)),
             2 => 2 + usize::from(day == Some(false)),
