@@ -5,7 +5,7 @@ description: Design, write, port or review Mini Meteo ESP32-S3 Rust firmware. Us
 
 # Mini Meteo Rust
 
-Read the relevant sections of `docs/rust-firmware.md` in the project when available. Inspect existing manifests and toolchain pins before choosing packages. Treat the guide's layout as a proposal. For a C++ port, compare the affected behavior with the original source or `git show original_c++_version:src/main.cpp` and corresponding files without switching branches.
+Read the relevant sections of `docs/rust-firmware.md` in the project when available. Inspect existing manifests and toolchain pins before choosing packages. Keep the Cargo workspace in `firmware/` alongside `app/`. Run Cargo there. Put portable Rust code in `firmware/meteo-core/src/` and board code in `firmware/meteo-device/src/`. The root `src/` belongs to PlatformIO C++. For a C++ port, compare the affected behavior with the original source or `git show original_c++_version:src/main.cpp` and corresponding files without switching branches.
 
 ## Design for a short wake cycle
 

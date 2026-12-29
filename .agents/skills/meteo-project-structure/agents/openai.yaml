@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mini Meteo Project Structure"
+  short_description: "Place new code and check moves across Mini Meteo"
+  default_prompt: "Use $meteo-project-structure to decide where a new sensor driver, its calculations and tests belong."

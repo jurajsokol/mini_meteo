@@ -1,0 +1,12 @@
+[package]
+name = "meteo-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+embedded-graphics = "0.8"
+embedded-hal = "1"
+
+[dev-dependencies]
+png = "0.17"

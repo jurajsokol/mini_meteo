@@ -1,0 +1,22 @@
+[package]
+name = "meteo-device"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+network-probe = []
+short-wakes = []
+
+[dependencies]
+bme280 = "0.5.1"
+embedded-hal = "1"
+meteo-core = { path = "../meteo-core" }
+esp-idf-svc = "0.54.2"
+
+[build-dependencies]
+embuild = { version = "0.33", features = ["espidf"] }
+
+[package.metadata.esp-idf-sys]
+esp_idf_version = "v5.5.5"
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]

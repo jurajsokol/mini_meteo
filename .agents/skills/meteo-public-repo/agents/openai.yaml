@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mini Meteo Public Repository"
+  short_description: "Keep secrets and personal data out of Mini Meteo"
+  default_prompt: "Use $meteo-public-repo to check my changes for private data before sharing them."

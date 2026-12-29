@@ -18,7 +18,7 @@ Before porting the dashboard, prove that one build can boot on the microESPink, 
 
 ## Keep the wake cycle explicit
 
-Use two workspace packages initially. Keep ESP dependencies out of the host-testable package.
+Keep the Rust Cargo workspace in [firmware/](../firmware/) alongside app/. Place Rust sources in `firmware/meteo-core/src/` and `firmware/meteo-device/src/`. Reserve the repository root’s `src/` for PlatformIO C++. Keep ESP dependencies out of the host-testable package.
 
 | Proposed package | Responsibilities |
 | --- | --- |
@@ -59,4 +59,4 @@ Use [Result and the question-mark operator](https://doc.rust-lang.org/book/ch09-
 | Test settings fixture, payload compatibility, queue overflow and partial acknowledgements | Test pairing, Wi-Fi loss, reconnection and queued upload |
 | Test missing pressure history, forecast expiry and overlong cycles | Check cold boot, timer wake, setup button and rail shutdown |
 
-Run `cargo test -p meteo-core` on the host and build `meteo-device` for `xtensa-esp32s3-espidf`. Scope target selection to the device build. Compare awake time, deep-sleep current, energy per cycle, free heap and stack headroom against C++ on the same board under the same network conditions.
+From `firmware/`, run `cargo test -p meteo-core` on the host and build `meteo-device` for `xtensa-esp32s3-espidf`. Scope target selection to the device build. Compare awake time, deep-sleep current, energy per cycle, free heap and stack headroom against C++ on the same board under the same network conditions.
